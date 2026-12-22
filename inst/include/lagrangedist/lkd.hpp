@@ -2,8 +2,8 @@
 #define LAGRANGEDIST_LKD_HPP
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
-#include <vector>
 #include <random>
 #include <algorithm>
 #include <RcppArmadillo.h>
@@ -15,6 +15,7 @@ namespace lkd {
 using detail::LinearProdEval;
 using detail::eval_linear_prod;
 using detail::log_sum_exp2;
+using detail::draw_poisson_rng;
 using detail::draw_nbinom_rng;
 
 // Smooth psi(beta) = log(1 - beta) / beta, C^inf at beta = 0
@@ -66,15 +67,39 @@ inline double phi_min_full(double beta) noexcept {
   return std::max(omb, 1.0 / omb);
 }
 
+// Largest count used internally; one below INT_MAX so that k + 1 never overflows
+constexpr int kMaxCount = std::numeric_limits<int>::max() - 1;
+
+// Work bound on one summation (roughly 10 s); a sum that needs more terms is reported as NaN
+constexpr int kMaxTerms = 200000000;
+
+// Log-scale margin of a negligible remainder: e^-39 = 1.2e-17 is below eps / 2, so adding the
+// remainder would not change a double-precision sum
+constexpr double kLogNegl = 39.0;
+
+// Log of a probability that underflows to 0 in double precision
+constexpr double kLogZero = -745.0;
+
+// Range-checked conversion of a non-negative double to int. The value kMaxCount means "kMaxCount or
+// more": a sum that reaches it before its tail is negligible is reported as NaN.
+inline int to_count(double v) noexcept {
+  return (v < static_cast<double>(kMaxCount)) ? static_cast<int>(v) : kMaxCount;
+}
+
 // Maximal finite valid support x_max when d(b, beta) = -(b + min(beta, 0)) > 0; returns -1 if non-truncated
 inline int xmax_support(double a, double b, double beta) noexcept {
   const double d = -(b + std::min(beta, 0.0));
-  if (d <= 0.0) return -1;
+  // On the boundary d is exactly 0, but rounding in b leaves a residue of order eps * (1 - beta + |beta|);
+  // a residue of that size is the non-truncated case, not a finite support of ~1e16 points.
+  // The residue is at most eps / 2 when phi is one rounding away from phi_min; 16 also covers phi
+  // obtained through a link function (exp, plogis).
+  const double tol = 16.0 * std::numeric_limits<double>::epsilon() * (1.0 - beta + std::abs(beta));
+  if (d <= tol) return -1;
   const double ratio = (a + std::abs(beta)) / d;
   if (!std::isfinite(ratio) || ratio <= 1.0) return 1;
   // Exact ceiling - 1 (smallest integer strictly below ratio), guarding integer exactness
   const double c = std::ceil(ratio - 1e-12);
-  int xm = static_cast<int>(c) - 1;
+  int xm = to_count(c - 1.0);
   if (xm < 1) xm = 1;
   // Guard exact positivity at xm
   while (xm > 1) {
@@ -84,6 +109,42 @@ inline int xmax_support(double a, double b, double beta) noexcept {
     --xm;
   }
   return xm;
+}
+
+// Map (a, b, beta) with beta < 0 to the beta >= 0 parameters of the same PMF
+inline void fold_shape(double& a, double& b, double& beta) noexcept {
+  if (beta >= 0.0) return;
+  const double omb = 1.0 - beta;
+  a /= omb;
+  b = (b + beta) / omb;
+  beta = -beta / omb;
+}
+
+// TRUE when sum_{k > x} (k + 1)^4 p(k) < exp(log_ref - kLogNegl).
+// The tail is bounded by a geometric series: rho >= p(k+1)/p(k) for all k >= x (needs x >= 2).
+// The weight (k + 1)^4 covers the largest moment in use, the square of a score term of order k^2.
+inline bool tail_negligible(int x, double lp, double lp_prev, double log_ref,
+                            double a, double b, double beta) noexcept {
+  if (x < 2 || lp - log_ref > -kLogNegl) return false;
+  if (lp == -std::numeric_limits<double>::infinity()) return lp_prev == lp; // no mass left to add
+  fold_shape(a, b, beta);
+  const double dx = static_cast<double>(x);
+  double rho;
+  if (b >= 0.0) {
+    // p(k+1)/p(k) <= (b + beta + (a - beta)^+ / (k+1)) * exp(b psi(beta)) * (1 + beta/b)^(b/beta)
+    double lg = 0.0;
+    const double r = beta / b;
+    if (b > 0.0 && std::isfinite(r)) lg = b * psi(beta) + (r > 0.0 ? std::log1p(r) / r : 1.0);
+    rho = (b + beta + std::max(0.0, a - beta) / (dx + 1.0)) * std::exp(lg);
+  } else {
+    // Log-concave while a + b*k >= beta (ratio decreasing); past that point the second bound holds
+    rho = std::max(std::exp(lp - lp_prev),
+                   beta * std::max(1.0, 3.0 / ((1.0 - beta) * (dx + 2.0))));
+  }
+  const double g = (dx + 2.0) / (dx + 1.0);
+  rho *= g * g * g * g;
+  if (!(rho < 1.0)) return false;
+  return lp + 4.0 * std::log1p(dx) + std::log(rho) - std::log1p(-rho) - log_ref < -kLogNegl;
 }
 
 struct ObsDerivs {
@@ -102,6 +163,11 @@ struct TruncEval {
   double h_mumu, h_muphi, h_mubeta, h_phiphi, h_phibeta, h_betabeta;
 };
 
+// log(a) for a = mu * w, on the log scale when the product is subnormal or zero
+inline double log_a(double a, double mu, double w) noexcept {
+  return (a >= std::numeric_limits<double>::min()) ? std::log(a) : std::log(mu) + std::log(w);
+}
+
 // Scalar log-PMF in (mu, b, beta)
 inline double logpmf_mubbeta(int y, double mu, double b, double beta) noexcept {
   if (mu <= 0.0 || beta >= 1.0 || !std::isfinite(mu) || !std::isfinite(b) || !std::isfinite(beta)) {
@@ -116,13 +182,91 @@ inline double logpmf_mubbeta(int y, double mu, double b, double beta) noexcept {
   const double psib = psi(beta);
 
   double lp = (a + b * dy) * psib - std::lgamma(dy + 1.0);
-  if (y >= 1) lp += std::log(a);
+  if (y >= 1) lp += log_a(a, mu, one_m);
   if (y >= 2) {
     LinearProdEval ev = eval_linear_prod(a + b * dy, beta, y, 0);
     if (!ev.valid) return -std::numeric_limits<double>::infinity();
     lp += ev.s0;
   }
   return lp;
+}
+
+// First count with non-negligible mass in a sum over 0..last: for large mu the terms far below the
+// mode are skipped, so the cost grows with the standard deviation instead of mu. The skipped mass is
+// negligible relative to min(p(m), exp(log_ref)), m = min(mu, last). Returns 0 unless the PMF is
+// log-concave on [1, m], where p(k-1)/p(k) is largest at the right end of the skipped range.
+// Below mu = 1000 the full sum takes microseconds and there is nothing to gain.
+inline int first_count(int last, double mu, double b, double beta,
+                       double log_ref = std::numeric_limits<double>::infinity()) noexcept {
+  if (mu < 1000.0 || last < 1000) return 0;
+  const int m = std::min(to_count(mu), last);
+  const double dm = static_cast<double>(m);
+  const double sd = std::sqrt(mu * (1.0 - beta)) / (1.0 - b - beta);
+  double a = mu * (1.0 - b - beta), fb = b, ft = beta;
+  fold_shape(a, fb, ft);
+  if (fb < 0.0) {
+    if (a + fb * dm < ft) return 0;
+  } else {
+    // (log p)'' < 0 at x when h(x) > 0, from 1/v <= trigamma(v) <= 1/(v - 1/2);
+    // h is concave in x, so its sign at the two ends covers the interval
+    const double bt = fb + ft;
+    const double c1 = (a + ft - fb) * (a + ft - fb);
+    const auto h = [&](double x) {
+      return c1 * (a + bt * x - 0.5 * ft) - 2.5 * bt * bt * (a + fb * x + ft) * (x + 1.0);
+    };
+    if (!(h(1.0) > 0.0 && h(dm) > 0.0)) return 0;
+  }
+  const double lm = logpmf_mubbeta(m, mu, b, beta);
+  const double cut = std::min(lm, log_ref) - kLogNegl - 4.0 * std::log1p(dm);
+  if (!(logpmf_mubbeta(0, mu, b, beta) < cut)) return 0;
+  // A Gaussian left tail reaches e^-39 at sqrt(2 * 39) = 8.8 sd: start at 8 sd and double as needed.
+  // When m is far below the mode the log-slope at m gives a shorter distance.
+  const double slope = lm - logpmf_mubbeta(m - 1, mu, b, beta);
+  const double reach = (slope > 0.0) ? std::min(8.0 * sd, (lm - cut) / slope) : 8.0 * sd;
+  for (double d = std::ceil(std::max(1.0, reach)); d < dm - 2.0; d *= 2.0) {
+    const int s = m - static_cast<int>(d);
+    const double lp = logpmf_mubbeta(s - 1, mu, b, beta);
+    const double lr = lp - logpmf_mubbeta(s, mu, b, beta);
+    if (lr < 0.0 && lp - std::log(-std::expm1(lr)) < cut) return s;
+  }
+  return 0;
+}
+
+// log sum_{k=from}^{to} p(k), stopping once the remaining tail is negligible.
+// If the support ends before `to`, `to` is lowered to the last valid point.
+// NaN when kMaxCount or kMaxTerms is reached with a non-negligible remainder, or when p(0) is not
+// finite on the log scale (mu * w overflows).
+inline double log_pmf_sum(int from, int& to, double mu, double b, double beta) noexcept {
+  const double a = mu * (1.0 - b - beta);
+  const int last = std::min(to, kMaxCount);
+  double acc = -std::numeric_limits<double>::infinity();
+  double lp_prev = acc;
+  if (from == 0) from = first_count(last, mu, b, beta);
+  for (int k = from; k <= last; ++k) {
+    const double lp = logpmf_mubbeta(k, mu, b, beta);
+    if (std::isnan(lp) || (k == 0 && !std::isfinite(lp))) return std::numeric_limits<double>::quiet_NaN();
+    if (!std::isfinite(lp)) { to = k - 1; break; }
+    acc = log_sum_exp2(acc, lp);
+    if (k > from && tail_negligible(k, lp, lp_prev, acc, a, b, beta)) break;
+    if (k == kMaxCount || k - from >= kMaxTerms) return std::numeric_limits<double>::quiet_NaN();
+    lp_prev = lp;
+  }
+  return acc;
+}
+
+// Probability of the counts above kMaxCount: 0 when it underflows or lies beyond a finite support,
+// NaN when it cannot be represented by int counts
+inline double prob_beyond_range(double mu, double phi, double beta, bool truncate, int t_cap) noexcept {
+  const double w = std::sqrt((1.0 - beta) / phi);
+  double a = mu * w;
+  double b = 1.0 - beta - w;
+  const int xm = xmax_support(a, b, beta);
+  if ((xm >= 0 && xm < kMaxCount) || (truncate && t_cap > 0)) return 0.0;
+  fold_shape(a, b, beta);
+  const double lp = logpmf_mubbeta(kMaxCount, mu, b, beta);
+  const double lp_prev = logpmf_mubbeta(kMaxCount - 1, mu, b, beta);
+  return tail_negligible(kMaxCount, lp, lp_prev, kLogZero + kLogNegl, a, b, beta)
+    ? 0.0 : std::numeric_limits<double>::quiet_NaN();
 }
 
 // Scalar log-PMF in orthogonal (mu, phi, beta)
@@ -154,7 +298,7 @@ inline ObsDerivs derivs_orth(int y, double mu, double phi, double beta, int orde
   const double ind1 = (y >= 1) ? 1.0 : 0.0;
 
   double ll = A * psib - std::lgamma(dy + 1.0);
-  if (y >= 1) ll += std::log(a);
+  if (y >= 1) ll += log_a(a, mu, w);
 
   LinearProdEval ev{true, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
   if (y >= 2) {
@@ -260,74 +404,83 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
 
   if (y > t_used) return out;
 
-  // Evaluate all x = 0..t_used in log-space for exact K_t, mu_t, var_t, E[g], E[H], Cov(g)
-  std::vector<ObsDerivs> all_d(static_cast<size_t>(t_used + 1));
+  const ObsDerivs dy = derivs_orth(y, mu, phi, beta, order);
+  if (!dy.valid) return out;
+
+  // One pass over the support in O(1) memory: with q = p(x) / sum_{k<=x} p(k), means follow
+  // E += q * (v - E) and covariances C = (1 - q) * (C + q * dv_i * dv_j), free of cancellation
   double log_Kt = -std::numeric_limits<double>::infinity();
-  for (int x = 0; x <= t_used; ++x) {
-    all_d[x] = derivs_orth(x, mu, phi, beta, order);
-    if (!all_d[x].valid) {
-      if (x == 0) return out;
+  double mu_t = 0.0, var_t = 0.0;
+  double eg[3] = {0.0, 0.0, 0.0};
+  double eH[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}; // (mumu, muphi, mubeta, phiphi, phibeta, betabeta)
+  double cg[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  double ll_prev = log_Kt;
+
+  t_used = std::min(t_used, kMaxCount);
+  const int x0 = first_count(t_used, mu, b, beta);
+  for (int x = x0; x <= t_used; ++x) {
+    const ObsDerivs d = derivs_orth(x, mu, phi, beta, order);
+    if (!d.valid) {
+      if (x == x0) return out;
       t_used = x - 1;
       break;
     }
-    log_Kt = log_sum_exp2(log_Kt, all_d[x].ll);
-  }
-  if (y > t_used || !std::isfinite(log_Kt)) return out;
-
-  double mu_t = 0.0, ex2 = 0.0;
-  double eg[3] = {0.0, 0.0, 0.0};
-  double eH[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}; // (mumu, muphi, mubeta, phiphi, phibeta, betabeta)
-  double egg[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-
-  for (int x = 0; x <= t_used; ++x) {
-    const double px = std::exp(all_d[x].ll - log_Kt);
-    const double dx = static_cast<double>(x);
-    mu_t += px * dx;
-    ex2 += px * dx * dx;
+    log_Kt = log_sum_exp2(log_Kt, d.ll);
+    const double q = std::exp(d.ll - log_Kt);
+    const double dm = static_cast<double>(x) - mu_t;
+    mu_t += q * dm;
+    var_t = (1.0 - q) * (var_t + q * dm * dm);
     if (order >= 1) {
-      const double g0 = all_d[x].g_mu;
-      const double g1 = all_d[x].g_phi;
-      const double g2 = all_d[x].g_beta;
-      eg[0] += px * g0;
-      eg[1] += px * g1;
-      eg[2] += px * g2;
+      const double d0 = d.g_mu - eg[0];
+      const double d1 = d.g_phi - eg[1];
+      const double d2 = d.g_beta - eg[2];
+      eg[0] += q * d0;
+      eg[1] += q * d1;
+      eg[2] += q * d2;
       if (order >= 2) {
-        eH[0] += px * all_d[x].h_mumu;
-        eH[1] += px * all_d[x].h_muphi;
-        eH[2] += px * all_d[x].h_mubeta;
-        eH[3] += px * all_d[x].h_phiphi;
-        eH[4] += px * all_d[x].h_phibeta;
-        eH[5] += px * all_d[x].h_betabeta;
+        eH[0] += q * (d.h_mumu - eH[0]);
+        eH[1] += q * (d.h_muphi - eH[1]);
+        eH[2] += q * (d.h_mubeta - eH[2]);
+        eH[3] += q * (d.h_phiphi - eH[3]);
+        eH[4] += q * (d.h_phibeta - eH[4]);
+        eH[5] += q * (d.h_betabeta - eH[5]);
 
-        egg[0] += px * g0 * g0;
-        egg[1] += px * g0 * g1;
-        egg[2] += px * g0 * g2;
-        egg[3] += px * g1 * g1;
-        egg[4] += px * g1 * g2;
-        egg[5] += px * g2 * g2;
+        cg[0] = (1.0 - q) * (cg[0] + q * d0 * d0);
+        cg[1] = (1.0 - q) * (cg[1] + q * d0 * d1);
+        cg[2] = (1.0 - q) * (cg[2] + q * d0 * d2);
+        cg[3] = (1.0 - q) * (cg[3] + q * d1 * d1);
+        cg[4] = (1.0 - q) * (cg[4] + q * d1 * d2);
+        cg[5] = (1.0 - q) * (cg[5] + q * d2 * d2);
       }
     }
+    if (tail_negligible(x, d.ll, ll_prev, log_Kt, a, b, beta)) break;
+    if (x == kMaxCount || x - x0 >= kMaxTerms) {
+      out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
+      return out;
+    }
+    ll_prev = d.ll;
   }
+  if (y > t_used || !std::isfinite(log_Kt)) return out;
 
   out.valid = true;
   out.t_used = t_used;
   out.log_Kt = log_Kt;
   out.mu_t = mu_t;
-  out.var_t = std::max(0.0, ex2 - mu_t * mu_t);
-  out.ll_trunc = all_d[y].ll - log_Kt;
+  out.var_t = var_t;
+  out.ll_trunc = dy.ll - log_Kt;
 
   if (order >= 1) {
-    out.g_mu = all_d[y].g_mu - eg[0];
-    out.g_phi = all_d[y].g_phi - eg[1];
-    out.g_beta = all_d[y].g_beta - eg[2];
+    out.g_mu = dy.g_mu - eg[0];
+    out.g_phi = dy.g_phi - eg[1];
+    out.g_beta = dy.g_beta - eg[2];
     if (order >= 2) {
       // Theorem 4(c): H_trunc = H_y - E_trunc[H_X] - Cov_trunc(g_X)
-      out.h_mumu     = all_d[y].h_mumu     - eH[0] - (egg[0] - eg[0] * eg[0]);
-      out.h_muphi    = all_d[y].h_muphi    - eH[1] - (egg[1] - eg[0] * eg[1]);
-      out.h_mubeta   = all_d[y].h_mubeta   - eH[2] - (egg[2] - eg[0] * eg[2]);
-      out.h_phiphi   = all_d[y].h_phiphi   - eH[3] - (egg[3] - eg[1] * eg[1]);
-      out.h_phibeta  = all_d[y].h_phibeta  - eH[4] - (egg[4] - eg[1] * eg[2]);
-      out.h_betabeta = all_d[y].h_betabeta - eH[5] - (egg[5] - eg[2] * eg[2]);
+      out.h_mumu     = dy.h_mumu     - eH[0] - cg[0];
+      out.h_muphi    = dy.h_muphi    - eH[1] - cg[1];
+      out.h_mubeta   = dy.h_mubeta   - eH[2] - cg[2];
+      out.h_phiphi   = dy.h_phiphi   - eH[3] - cg[3];
+      out.h_phibeta  = dy.h_phibeta  - eH[4] - cg[4];
+      out.h_betabeta = dy.h_betabeta - eH[5] - cg[5];
     }
   }
   return out;
@@ -336,8 +489,7 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
 // Tail-safe CDF for LKD (both non-truncated and truncated)
 inline double lkd_cdf_scalar(double q_real, double mu, double phi, double beta,
                              bool lower_tail, bool log_p,
-                             bool truncate = false, int t_cap = -1,
-                             int max_iter = 200000) noexcept {
+                             bool truncate = false, int t_cap = -1) noexcept {
   if (mu <= 0.0 || phi <= 0.0 || beta >= 1.0 || std::isnan(q_real)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
@@ -355,57 +507,53 @@ inline double lkd_cdf_scalar(double q_real, double mu, double phi, double beta,
   const double a = mu * w;
   const double b = omb - w;
   const int xm = xmax_support(a, b, beta);
-  const int qi = static_cast<int>(std::floor(q_real));
+  const int qi = to_count(std::floor(q_real));
+
+  if (!lower_tail && qi >= kMaxCount) {
+    const double tail = prob_beyond_range(mu, phi, beta, truncate, t_cap);
+    return log_p ? std::log(tail) : tail;
+  }
 
   // Truncated finite-support case
   if (truncate && (xm >= 0 || t_cap > 0)) {
     int t_lim = (xm >= 0) ? xm : t_cap;
     if (t_cap > 0 && t_cap < t_lim) t_lim = t_cap;
-    if (qi >= t_lim) {
+    if (qi >= t_lim && t_lim < kMaxCount) {
       if (lower_tail) return log_p ? 0.0 : 1.0;
       return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
     }
-    double log_Kt = -std::numeric_limits<double>::infinity();
-    double log_num = -std::numeric_limits<double>::infinity();
-    for (int k = 0; k <= t_lim; ++k) {
-      const double lp = logpmf_mubbeta(k, mu, b, beta);
-      if (!std::isfinite(lp)) break;
-      log_Kt = log_sum_exp2(log_Kt, lp);
-      if (lower_tail && k <= qi) log_num = log_sum_exp2(log_num, lp);
-      if (!lower_tail && k > qi) log_num = log_sum_exp2(log_num, lp);
-    }
-    double log_val = std::min(0.0, log_num - log_Kt);
+    const double log_Kt = log_pmf_sum(0, t_lim, mu, b, beta);
+    int upto = lower_tail ? qi : t_lim;
+    const double log_num = log_pmf_sum(lower_tail ? 0 : qi + 1, upto, mu, b, beta);
+    double log_val = log_num - log_Kt;
+    if (log_val > 0.0) log_val = 0.0;
     return log_p ? log_val : std::exp(log_val);
   }
 
   // Non-truncated case: direct upper-tail log-sum-exp when !lower_tail and q > mu
   if (!lower_tail && static_cast<double>(qi) >= mu) {
     double log_tail = -std::numeric_limits<double>::infinity();
-    int lim = (xm >= 0) ? xm : max_iter;
+    const int lim = (xm >= 0) ? xm : kMaxCount;
     for (int k = qi + 1; k <= lim; ++k) {
       const double lp = logpmf_mubbeta(k, mu, b, beta);
       if (!std::isfinite(lp)) break;
       log_tail = log_sum_exp2(log_tail, lp);
       if (k > qi + 5 && (lp - log_tail) < -37.0) break; // < 1e-16 relative contribution
+      if (k == kMaxCount || k - qi >= kMaxTerms) return std::numeric_limits<double>::quiet_NaN();
     }
     if (log_tail > 0.0) log_tail = 0.0;
     return log_p ? log_tail : std::exp(log_tail);
   }
 
   // Lower-tail log-sum-exp
-  double log_cdf = -std::numeric_limits<double>::infinity();
   int lim = (xm >= 0) ? std::min(qi, xm) : qi;
-  for (int k = 0; k <= lim; ++k) {
-    const double lp = logpmf_mubbeta(k, mu, b, beta);
-    if (!std::isfinite(lp)) break;
-    log_cdf = log_sum_exp2(log_cdf, lp);
-  }
+  double log_cdf = log_pmf_sum(0, lim, mu, b, beta);
   if (log_cdf > 0.0) log_cdf = 0.0;
   if (lower_tail) {
     return log_p ? log_cdf : std::exp(log_cdf);
   } else {
     // Here q < mu so F(q) is away from 1; safe complement in log space via log1p(-exp(log_cdf))
-    double val = std::max(0.0, -std::expm1(log_cdf));
+    const double val = -std::expm1(log_cdf);
     return log_p ? std::log(val) : val;
   }
 }
@@ -413,8 +561,7 @@ inline double lkd_cdf_scalar(double q_real, double mu, double phi, double beta,
 // Tail-safe exact discrete quantile inf{x >= 0 : F(x) >= p} with IEEE 754 guard
 inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double beta,
                                   bool lower_tail, bool log_p,
-                                  bool truncate = false, int t_cap = -1,
-                                  int max_x = 200000) noexcept {
+                                  bool truncate = false, int t_cap = -1) noexcept {
   if (mu <= 0.0 || phi <= 0.0 || beta >= 1.0 || std::isnan(prob_in)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
@@ -425,9 +572,10 @@ inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double 
   const int xm = xmax_support(a, b, beta);
 
   const bool is_trunc = truncate && (xm >= 0 || t_cap > 0);
-  int t_lim = is_trunc ? ((xm >= 0) ? xm : t_cap) : max_x;
+  int t_lim = is_trunc ? ((xm >= 0) ? xm : t_cap) : kMaxCount;
   if (is_trunc && t_cap > 0 && t_cap < t_lim) t_lim = t_cap;
-  const double upper_bound = is_trunc ? static_cast<double>(t_lim) : std::numeric_limits<double>::infinity();
+  const double nan_v = std::numeric_limits<double>::quiet_NaN();
+  const double upper_bound = is_trunc ? (t_lim < kMaxCount ? static_cast<double>(t_lim) : nan_v) : std::numeric_limits<double>::infinity();
 
   if (log_p) {
     if (prob_in > 0.0) return std::numeric_limits<double>::quiet_NaN();
@@ -443,60 +591,71 @@ inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double 
 
   double log_Kt = 0.0;
   if (is_trunc) {
-    log_Kt = -std::numeric_limits<double>::infinity();
-    for (int k = 0; k <= t_lim; ++k) {
-      const double lp = logpmf_mubbeta(k, mu, b, beta);
-      if (!std::isfinite(lp)) { t_lim = k - 1; break; }
-      log_Kt = log_sum_exp2(log_Kt, lp);
+    log_Kt = log_pmf_sum(0, t_lim, mu, b, beta);
+  }
+
+  if (std::isnan(log_Kt)) return nan_v;
+
+  // Smallest k with log F(k) >= target; -1 when the accumulated mass stalls just below the target
+  // through rounding, NaN when the search leaves the int range or the work bound
+  const auto search_lower = [&](double target) -> double {
+    const int from = first_count(std::min(t_lim, kMaxCount), mu, b, beta, target + log_Kt);
+    double log_cdf = -std::numeric_limits<double>::infinity();
+    double lp_prev = log_cdf;
+    for (int k = from; k <= t_lim; ++k) {
+      const double lp = logpmf_mubbeta(k, mu, b, beta) - log_Kt;
+      if (!std::isfinite(lp)) return (k > 0) ? static_cast<double>(k - 1) : nan_v;
+      log_cdf = log_sum_exp2(log_cdf, lp);
+      if (log_cdf >= target) return static_cast<double>(k);
+      if (tail_negligible(k, lp, lp_prev, log_cdf, a, b, beta)) return -1.0;
+      if (k == kMaxCount || k - from >= kMaxTerms) return nan_v;
+      lp_prev = lp;
+    }
+    return static_cast<double>(t_lim);
+  };
+
+  double target_log_s;
+  if (lower_tail) {
+    const double target_log = (log_p ? prob_in : std::log(prob_in)) + std::log1p(-eps_guard);
+    target_log_s = std::log(-std::expm1(target_log));
+    // For large mu the rounding error of F grows with |log p(k)|: above F = 1 - e^-1 the search uses
+    // the upper tail, which is accurate relative to 1 - F
+    if (mu < 1000.0 || target_log_s > -1.0) {
+      const double x = search_lower(target_log);
+      if (x != -1.0) return x;
+    }
+  } else {
+    // Upper tail: want smallest x with P(X > x) <= p_s
+    target_log_s = (log_p ? prob_in : std::log(prob_in)) - std::log1p(-eps_guard);
+    if (target_log_s > -1.0) {
+      // Moderate upper tail: target F(x) >= 1 - exp(target_log_s) safely via lower accumulation
+      const double x = search_lower(std::log(std::max(0.0, -std::expm1(target_log_s))));
+      if (x != -1.0) return x;
     }
   }
 
-  // Convert target into lower-tail log probability when safe, or upper-tail survival search
-  if (lower_tail) {
-    const double target_log = (log_p ? prob_in : std::log(prob_in)) + std::log1p(-eps_guard);
-    double log_cdf = -std::numeric_limits<double>::infinity();
-    for (int k = 0; k <= t_lim; ++k) {
-      const double lp = logpmf_mubbeta(k, mu, b, beta) - log_Kt;
-      if (!std::isfinite(lp)) return static_cast<double>(std::max(0, k - 1));
-      log_cdf = log_sum_exp2(log_cdf, lp);
-      if (log_cdf >= target_log) return static_cast<double>(k);
-    }
-    return static_cast<double>(t_lim);
-  } else {
-    // Upper tail: want smallest x with P(X > x) <= p_s
-    const double target_log_s = (log_p ? prob_in : std::log(prob_in)) - std::log1p(-eps_guard);
-    if (target_log_s > -1.0) {
-      // Moderate upper tail: target F(x) >= 1 - exp(target_log_s) safely via lower accumulation
-      const double target_cdf = -std::expm1(target_log_s);
-      const double target_log_f = std::log(std::max(0.0, target_cdf));
-      double log_cdf = -std::numeric_limits<double>::infinity();
-      for (int k = 0; k <= t_lim; ++k) {
-        const double lp = logpmf_mubbeta(k, mu, b, beta) - log_Kt;
-        if (!std::isfinite(lp)) return static_cast<double>(std::max(0, k - 1));
-        log_cdf = log_sum_exp2(log_cdf, lp);
-        if (log_cdf >= target_log_f) return static_cast<double>(k);
-      }
-      return static_cast<double>(t_lim);
-    } else {
-      // Extreme upper tail (p_s < e^-1): bracket by doubling x from ceil(mu), then binary search using tail-safe CDF!
-      int lo = 0;
-      int hi = std::max(1, static_cast<int>(std::ceil(mu)));
-      while (hi < t_lim) {
-        const double ls = lkd_cdf_scalar(static_cast<double>(hi), mu, phi, beta, false, true, truncate, t_cap);
-        if (ls <= target_log_s) break;
-        lo = hi;
-        hi = std::min(t_lim, hi * 2);
-      }
-      while (lo < hi) {
-        const int mid = lo + (hi - lo) / 2;
-        const double ls = lkd_cdf_scalar(static_cast<double>(mid), mu, phi, beta, false, true, truncate, t_cap);
-        if (ls <= target_log_s) hi = mid;
-        else lo = mid + 1;
-      }
-      return static_cast<double>(lo);
-    }
+  // Extreme upper tail: bracket by doubling x from ceil(mu), then binary search using the tail-safe CDF
+  int lo = 0;
+  int hi = (mu < static_cast<double>(t_lim)) ? std::max(1, static_cast<int>(std::ceil(mu))) : t_lim;
+  while (hi < t_lim) {
+    const double ls = lkd_cdf_scalar(static_cast<double>(hi), mu, phi, beta, false, true, truncate, t_cap);
+    if (std::isnan(ls)) return nan_v;
+    if (ls <= target_log_s) break;
+    lo = hi;
+    hi = (hi > t_lim / 2) ? t_lim : hi * 2;
   }
+  while (lo < hi) {
+    const int mid = lo + (hi - lo) / 2;
+    const double ls = lkd_cdf_scalar(static_cast<double>(mid), mu, phi, beta, false, true, truncate, t_cap);
+    if (std::isnan(ls)) return nan_v;
+    if (ls <= target_log_s) hi = mid;
+    else lo = mid + 1;
+  }
+  return (lo < kMaxCount) ? static_cast<double>(lo) : nan_v;
 }
+
+// Returned by the samplers when a draw exceeds the int range or the work bound (NA_INTEGER in R)
+constexpr int kNoDraw = std::numeric_limits<int>::min();
 
 // Ch. 16 Thread-safe Galton-Watson Branching RNG (covers ALL non-truncated LKD via involution!)
 template <typename URNG>
@@ -507,35 +666,33 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
   const double a = mu * w;
   const double b_tilde = std::max(0.0, omb - w);
 
+  // Totals are accumulated in 64 bits; every generation adds at least 1, so the loops are bounded
+  std::int64_t y, total;
   if (tb == 0.0) {
     // GPD exact branching (Consul & Famoye, 2006, Sec. 16.4, p. 326)
-    std::poisson_distribution<int> p0(a);
-    int y = p0(rng);
-    int total = y;
-    while (y > 0 && b_tilde > 0.0) {
-      std::poisson_distribution<int> pz(b_tilde * static_cast<double>(y));
-      y = pz(rng);
+    y = draw_poisson_rng(a, rng);
+    total = y;
+    while (y > 0 && b_tilde > 0.0 && total <= kMaxCount) {
+      y = draw_poisson_rng(b_tilde * static_cast<double>(y), rng);
       total += y;
     }
-    return total;
   } else {
     // Exact NB branching via PGF (12.3)-(12.4)
-    int y = draw_nbinom_rng(a / tb, omb, rng);
-    int total = y;
+    y = draw_nbinom_rng(a / tb, omb, rng);
+    total = y;
     const double ratio = b_tilde / tb;
-    while (y > 0 && ratio > 0.0) {
+    while (y > 0 && ratio > 0.0 && total <= kMaxCount) {
       y = draw_nbinom_rng(ratio * static_cast<double>(y), omb, rng);
       total += y;
     }
-    return total;
   }
+  return (y < 0 || total > kMaxCount) ? kNoDraw : static_cast<int>(total);
 }
 
 // Ch. 16 Thread-safe Inversion RNG (works for both non-truncated and truncated normalized LKD)
 template <typename URNG>
 inline int rlkd_inversion(double mu, double phi, double beta,
-                          bool truncate, int t_cap, URNG& rng,
-                          int max_x = 200000) {
+                          bool truncate, int t_cap, URNG& rng) {
   std::uniform_real_distribution<double> unif(0.0, 1.0);
   const double u = unif(rng);
   const double omb = 1.0 - beta;
@@ -545,25 +702,25 @@ inline int rlkd_inversion(double mu, double phi, double beta,
   const int xm = xmax_support(a, b, beta);
 
   const bool is_trunc = truncate && (xm >= 0 || t_cap > 0);
-  int t_lim = is_trunc ? ((xm >= 0) ? xm : t_cap) : max_x;
+  int t_lim = is_trunc ? ((xm >= 0) ? xm : t_cap) : kMaxCount;
   if (is_trunc && t_cap > 0 && t_cap < t_lim) t_lim = t_cap;
 
   double log_Kt = 0.0;
   if (is_trunc) {
-    log_Kt = -std::numeric_limits<double>::infinity();
-    for (int k = 0; k <= t_lim; ++k) {
-      const double lp = logpmf_mubbeta(k, mu, b, beta);
-      if (!std::isfinite(lp)) { t_lim = k - 1; break; }
-      log_Kt = log_sum_exp2(log_Kt, lp);
-    }
+    log_Kt = log_pmf_sum(0, t_lim, mu, b, beta);
   }
+  if (std::isnan(log_Kt)) return kNoDraw;
 
   double cdf = 0.0;
-  for (int k = 0; k <= t_lim; ++k) {
+  double lp_prev = -std::numeric_limits<double>::infinity();
+  const int from = first_count(std::min(t_lim, kMaxCount), mu, b, beta);
+  for (int k = from; k <= t_lim; ++k) {
     const double lp = logpmf_mubbeta(k, mu, b, beta) - log_Kt;
-    if (!std::isfinite(lp)) return std::max(0, k - 1);
+    if (!std::isfinite(lp)) return (k > 0) ? k - 1 : kNoDraw;
     cdf += std::exp(lp);
-    if (u <= cdf) return k;
+    if (u <= cdf || tail_negligible(k, lp, lp_prev, 0.0, a, b, beta)) return k;
+    if (k == kMaxCount || k - from >= kMaxTerms) return kNoDraw;
+    lp_prev = lp;
   }
   return t_lim;
 }

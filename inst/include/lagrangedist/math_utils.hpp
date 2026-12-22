@@ -133,6 +133,28 @@ inline LinearProdEval eval_linear_prod(double A, double step, int k, int order) 
     }
   }
 
+  // Log-product in O(1) via Euler-Maclaurin. With every term >= 100 * |step| the truncation error is
+  // below 1e-13, so the error is the rounding of s0 (about 1 ulp, e.g. 3.5e-9 for k = 1e6), whereas the
+  // loop accumulates one rounding per factor. Up to k = 10000 the loop is cheap and as accurate.
+  if (order == 0 && k > 10000) {
+    const double u1 = A + step;
+    const double un = A + km1 * step;
+    if (std::min(u1, un) >= 100.0 * std::abs(step)) {
+      const double len = km1 - 1.0;
+      const double delta = step * len / u1;
+      const double r1 = step / u1;
+      const double rn = step / un;
+      // log(un / u1) / delta: the direct log avoids the loss in 1 + delta when un << u1;
+      // the limit at delta = 0 is 1 (delta underflows for a subnormal step)
+      const double lr = (std::abs(delta) > 0.5) ? std::log(un / u1) : std::log1p(delta);
+      const double slope = (delta == 0.0) ? 1.0 : lr / delta;
+      out.s0 = len * (std::log(un) - 1.0 + slope)
+        + 0.5 * (std::log(u1) + std::log(un))
+        + (rn - r1) / 12.0 - (rn * rn * rn - r1 * r1 * r1) / 360.0;
+      return out;
+    }
+  }
+
   // Branch 3: Direct native C++ loop (exact for negative step and near step == 0)
   double s0 = 0.0, s10 = 0.0, s11 = 0.0, s20 = 0.0, s21 = 0.0, s22 = 0.0;
   for (int j = 1; j < k; ++j) {
@@ -172,15 +194,25 @@ inline uint64_t splitmix64(uint64_t& x) noexcept {
   return z ^ (z >> 31);
 }
 
-// Thread-safe Negative Binomial(size = r_nb > 0, prob = p_nb in (0, 1)) via Gamma-Poisson mixture
+// Thread-safe Poisson(lam) draw; -1 when the draw is certain to exceed the int range
+// (lam > 4e9 is more than 4e4 standard deviations above INT_MAX) or lam is NaN
 template <typename URNG>
-inline int draw_nbinom_rng(double r_nb, double p_nb, URNG& rng) {
+inline std::int64_t draw_poisson_rng(double lam, URNG& rng) {
+  if (!(lam <= 4e9)) return -1;
+  std::poisson_distribution<std::int64_t> pois(lam);
+  return pois(rng);
+}
+
+// Thread-safe Negative Binomial(size = r_nb > 0, prob = p_nb in (0, 1)) via Gamma-Poisson mixture;
+// -1 when the draw exceeds the int range
+template <typename URNG>
+inline std::int64_t draw_nbinom_rng(double r_nb, double p_nb, URNG& rng) {
   if (r_nb <= 0.0) return 0;
+  if (!std::isfinite(r_nb)) return -1;
   std::gamma_distribution<double> gam(r_nb, (1.0 - p_nb) / p_nb);
   const double lam = gam(rng);
-  if (lam <= 0.0 || !std::isfinite(lam)) return 0;
-  std::poisson_distribution<int> pois(lam);
-  return pois(rng);
+  if (lam <= 0.0) return 0;
+  return draw_poisson_rng(lam, rng);
 }
 
 } // namespace detail

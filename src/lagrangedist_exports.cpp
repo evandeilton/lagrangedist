@@ -17,6 +17,12 @@ static inline uint64_t draw_master_seed() {
   return (s1 << 32) ^ s2 ^ 0x9e3779b97f4a7c15ULL;
 }
 
+// NA vector with a warning, as base R samplers return for a zero-length parameter
+static inline IntegerVector na_draws(int n_draws) {
+  Rf_warning("NAs produced");
+  return IntegerVector(n_draws, NA_INTEGER);
+}
+
 // =============================================================================
 // QPD-II / QBD-II Vectorized C++ Exports
 // =============================================================================
@@ -173,6 +179,7 @@ IntegerVector rqpd2_cpp(int n_draws,
                         int n_threads = 1) {
   IntegerVector out(n_draws);
   if (n_draws == 0) return out;
+  if (size.size() == 0 || prob.size() == 0 || s.size() == 0 || r.size() == 0) return na_draws(n_draws);
 
   const bool is_scalar = (size.size() == 1 && prob.size() == 1 && s.size() == 1 && r.size() == 1);
   const bool use_alias = (method_code == 2) || (method_code == 0 && is_scalar && n_draws >= 100);
@@ -260,9 +267,10 @@ NumericVector dlkd_cpp(const NumericVector& x,
 
   int non_int_flag = 0;
   int nan_domain_flag = 0;
+  int nan_flag = 0;
 
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
     const double xi = px[i];
@@ -289,19 +297,21 @@ NumericVector dlkd_cpp(const NumericVector& x,
       pout[i] = log_p ? R_NegInf : 0.0;
       continue;
     }
-    const int yi = static_cast<int>(rx);
     double lp;
-    if (truncate) {
-      lkd::TruncEval tv = lkd::eval_trunc_orth(yi, mui, phii, betai, 0, t_cap);
-      lp = tv.valid ? tv.ll_trunc : R_NegInf;
+    if (rx > lkd::kMaxCount) { // counts are stored as int
+      lp = std::log(lkd::prob_beyond_range(mui, phii, betai, truncate, t_cap));
+    } else if (truncate) {
+      lp = lkd::eval_trunc_orth(static_cast<int>(rx), mui, phii, betai, 0, t_cap).ll_trunc;
     } else {
-      lp = lkd::logpmf_orth(yi, mui, phii, betai);
+      lp = lkd::logpmf_orth(static_cast<int>(rx), mui, phii, betai);
     }
+    if (std::isnan(lp)) nan_flag = 1;
     pout[i] = log_p ? lp : std::exp(lp);
   }
 
   if (non_int_flag) Rf_warning("non-integer x in dlkd");
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid LKD parameters)");
+  if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
 
@@ -393,6 +403,7 @@ IntegerVector rlkd_cpp(int n_draws,
                        int n_threads = 1) {
   IntegerVector out(n_draws);
   if (n_draws == 0) return out;
+  if (mu.size() == 0 || phi.size() == 0 || beta.size() == 0) return na_draws(n_draws);
 
   // Draw deterministic master seed from R RNG prior to OpenMP region (100% set.seed() reproducible!)
   const uint64_t master_seed = draw_master_seed();
@@ -426,6 +437,7 @@ IntegerVector rlkd_cpp(int n_draws,
     } else {
       pout[i] = lkd::rlkd_auto(mui, phii, betai, truncate, t_cap, rng);
     }
+    if (pout[i] == NA_INTEGER) na_flag = 1;
   }
 
   if (na_flag) Rf_warning("NAs produced");
@@ -456,10 +468,10 @@ NumericVector dzilkd_cpp(const NumericVector& x,
   const double* pbeta = beta.begin();
   const double* ppi = pi.begin();
   double* pout = out.begin();
-  int non_int_flag = 0, nan_flag = 0;
+  int non_int_flag = 0, nan_flag = 0, range_flag = 0;
 
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_flag,range_flag) if(n_threads > 1 && m > 512)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
     const double xi = px[i];
@@ -482,11 +494,15 @@ NumericVector dzilkd_cpp(const NumericVector& x,
       pout[i] = log_p ? R_NegInf : 0.0;
       continue;
     }
-    const double lp = lkd::zilkd_logpmf_scalar(static_cast<int>(rx), pmu[i], pphi[i], pbeta[i], ppi[i], truncate, t_cap);
+    const double lp = (rx > lkd::kMaxCount) // counts are stored as int
+      ? std::log1p(-ppi[i]) + std::log(lkd::prob_beyond_range(pmu[i], pphi[i], pbeta[i], truncate, t_cap))
+      : lkd::zilkd_logpmf_scalar(static_cast<int>(rx), pmu[i], pphi[i], pbeta[i], ppi[i], truncate, t_cap);
+    if (std::isnan(lp)) range_flag = 1;
     pout[i] = log_p ? lp : std::exp(lp);
   }
   if (non_int_flag) Rf_warning("non-integer x in dzilkd");
   if (nan_flag) Rf_warning("NaNs produced (invalid ZILKD parameters)");
+  if (range_flag) Rf_warning("NaNs produced");
   return out;
 }
 
@@ -565,6 +581,7 @@ IntegerVector rzilkd_cpp(int n_draws,
                          int n_threads = 1) {
   IntegerVector out(n_draws);
   if (n_draws == 0) return out;
+  if (mu.size() == 0 || phi.size() == 0 || beta.size() == 0 || pi.size() == 0) return na_draws(n_draws);
 
   const uint64_t master_seed = draw_master_seed();
   const double* pmu = mu.begin();
@@ -597,6 +614,7 @@ IntegerVector rzilkd_cpp(int n_draws,
     } else {
       pout[i] = lkd::rlkd_auto(mui, phii, betai, truncate, t_cap, rng);
     }
+    if (pout[i] == NA_INTEGER) na_flag = 1;
   }
 
   if (na_flag) Rf_warning("NAs produced");

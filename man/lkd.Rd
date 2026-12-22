@@ -154,6 +154,9 @@ or \code{"branching"} (Galton-Watson branching process from Chapter 16).}
 }
 \value{
 A numeric vector (\verb{d*}, \verb{p*}, \verb{q*}) or integer vector (\verb{r*}).
+Counts are handled as integers: when a result depends on counts above
+\code{.Machine$integer.max}, or needs a sum too long to evaluate, it is \code{NaN}
+(\code{NA} for \verb{r*}) with a warning.
 }
 \description{
 Density, distribution function, quantile function, and random generation for

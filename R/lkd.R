@@ -31,6 +31,9 @@
 #' @param n.threads Number of OpenMP threads (default `1L`).
 #'
 #' @return A numeric vector (`d*`, `p*`, `q*`) or integer vector (`r*`).
+#'   Counts are handled as integers: when a result depends on counts above
+#'   `.Machine$integer.max`, or needs a sum too long to evaluate, it is `NaN`
+#'   (`NA` for `r*`) with a warning.
 #'
 #' @references
 #' Consul, P. C., & Famoye, F. (2006). *Lagrangian Probability Distributions*.
