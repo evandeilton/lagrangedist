@@ -1,0 +1,651 @@
+// [[Rcpp::depends(RcppArmadillo)]]
+#include <RcppArmadillo.h>
+#include <lagrangedist.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+using namespace Rcpp;
+using namespace lagrangedist;
+
+// Helper to draw a master 64-bit seed from R's RNG (always called on master thread!)
+static inline uint64_t draw_master_seed() {
+  double u1 = R::runif(0.0, 1.0);
+  double u2 = R::runif(0.0, 1.0);
+  uint64_t s1 = static_cast<uint64_t>(u1 * 4294967296.0);
+  uint64_t s2 = static_cast<uint64_t>(u2 * 4294967296.0);
+  return (s1 << 32) ^ s2 ^ 0x9e3779b97f4a7c15ULL;
+}
+
+// =============================================================================
+// QPD-II / QBD-II Vectorized C++ Exports
+// =============================================================================
+
+// [[Rcpp::export]]
+NumericVector dqpd2_cpp(const NumericVector& x,
+                        const IntegerVector& size,
+                        const NumericVector& prob,
+                        const NumericVector& s,
+                        const NumericVector& r,
+                        bool log_p = false,
+                        int n_threads = 1) {
+  const R_xlen_t m = x.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+
+  const double* px = x.begin();
+  const int* psz = size.begin();
+  const double* pp = prob.begin();
+  const double* ps = s.begin();
+  const double* pr = r.begin();
+  double* pout = out.begin();
+
+  int non_int_flag = 0;
+  int nan_domain_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag) if(n_threads > 1 && m > 512)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    const double xi = px[i];
+    const int ni = psz[i];
+    const double pi = pp[i];
+    const double si = ps[i];
+    const double ri = pr[i];
+
+    if (ISNAN(xi) || ni == NA_INTEGER || ISNAN(pi) || ISNAN(si) || ISNAN(ri)) {
+      pout[i] = NA_REAL;
+      continue;
+    }
+    if (!qpd2::check_qpd2_full_domain(ni, pi, si, ri)) {
+      pout[i] = R_NaN;
+      nan_domain_flag = 1;
+      continue;
+    }
+    if (xi < 0.0 || xi > static_cast<double>(ni)) {
+      pout[i] = log_p ? R_NegInf : 0.0;
+      continue;
+    }
+    const double rx = std::round(xi);
+    if (std::abs(xi - rx) > 1e-7 * std::max(1.0, std::abs(xi))) {
+      non_int_flag = 1;
+      pout[i] = log_p ? R_NegInf : 0.0;
+      continue;
+    }
+    const double lp = qpd2::qpd2_logpmf_scalar(static_cast<int>(rx), ni, pi, si, ri, false);
+    pout[i] = log_p ? lp : std::exp(lp);
+  }
+
+  if (non_int_flag) Rf_warning("non-integer x in dqpd2/dqbd2");
+  if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
+  return out;
+}
+
+// [[Rcpp::export]]
+NumericVector pqpd2_cpp(const NumericVector& q,
+                        const IntegerVector& size,
+                        const NumericVector& prob,
+                        const NumericVector& s,
+                        const NumericVector& r,
+                        bool lower_tail = true,
+                        bool log_p = false,
+                        int n_threads = 1) {
+  const R_xlen_t m = q.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+
+  const double* pq = q.begin();
+  const int* psz = size.begin();
+  const double* pp = prob.begin();
+  const double* ps = s.begin();
+  const double* pr = r.begin();
+  double* pout = out.begin();
+
+  int nan_domain_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_domain_flag) if(n_threads > 1 && m > 256)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(pq[i]) || psz[i] == NA_INTEGER || ISNAN(pp[i]) || ISNAN(ps[i]) || ISNAN(pr[i])) {
+      pout[i] = NA_REAL;
+      continue;
+    }
+    if (!qpd2::check_qpd2_full_domain(psz[i], pp[i], ps[i], pr[i])) {
+      pout[i] = R_NaN;
+      nan_domain_flag = 1;
+      continue;
+    }
+    pout[i] = qpd2::qpd2_cdf_scalar(pq[i], psz[i], pp[i], ps[i], pr[i], lower_tail, log_p);
+  }
+
+  if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
+  return out;
+}
+
+// [[Rcpp::export]]
+NumericVector qqpd2_cpp(const NumericVector& p,
+                        const IntegerVector& size,
+                        const NumericVector& prob,
+                        const NumericVector& s,
+                        const NumericVector& r,
+                        bool lower_tail = true,
+                        bool log_p = false,
+                        int n_threads = 1) {
+  const R_xlen_t m = p.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+
+  const double* p_in = p.begin();
+  const int* psz = size.begin();
+  const double* pp = prob.begin();
+  const double* ps = s.begin();
+  const double* pr = r.begin();
+  double* pout = out.begin();
+
+  int nan_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(p_in[i]) || psz[i] == NA_INTEGER || ISNAN(pp[i]) || ISNAN(ps[i]) || ISNAN(pr[i])) {
+      pout[i] = NA_REAL;
+      continue;
+    }
+    const double val = qpd2::qpd2_quantile_scalar(p_in[i], psz[i], pp[i], ps[i], pr[i], lower_tail, log_p);
+    if (std::isnan(val)) nan_flag = 1;
+    pout[i] = val;
+  }
+
+  if (nan_flag) Rf_warning("NaNs produced");
+  return out;
+}
+
+// method_code: 0 = auto, 1 = inversion, 2 = alias
+// [[Rcpp::export]]
+IntegerVector rqpd2_cpp(int n_draws,
+                        const IntegerVector& size,
+                        const NumericVector& prob,
+                        const NumericVector& s,
+                        const NumericVector& r,
+                        int method_code = 0,
+                        int n_threads = 1) {
+  IntegerVector out(n_draws);
+  if (n_draws == 0) return out;
+
+  const bool is_scalar = (size.size() == 1 && prob.size() == 1 && s.size() == 1 && r.size() == 1);
+  const bool use_alias = (method_code == 2) || (method_code == 0 && is_scalar && n_draws >= 100);
+
+  if (use_alias && is_scalar) {
+    const int ni = size[0];
+    const double pi = prob[0];
+    const double si = s[0];
+    const double ri = r[0];
+    if (ni == NA_INTEGER || ISNAN(pi) || ISNAN(si) || ISNAN(ri) || !qpd2::check_qpd2_full_domain(ni, pi, si, ri)) {
+      Rf_warning("NAs produced (invalid QPD-II/QBD-II parameters)");
+      std::fill(out.begin(), out.end(), NA_INTEGER);
+      return out;
+    }
+    qpd2::AliasTable tbl;
+    tbl.build(ni, pi, si, ri);
+    NumericVector u1 = Rcpp::runif(n_draws);
+    NumericVector u2 = Rcpp::runif(n_draws);
+    const double* pu1 = u1.begin();
+    const double* pu2 = u2.begin();
+    int* pout = out.begin();
+
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) if(n_threads > 1 && n_draws > 2048)
+    #endif
+    for (int i = 0; i < n_draws; ++i) {
+      pout[i] = tbl.draw(pu1[i], pu2[i]);
+    }
+    return out;
+  }
+
+  // General vectorized inversion (Rcpp::runif drawn on master thread -> 100% reproducible & thread-safe!)
+  NumericVector u = Rcpp::runif(n_draws);
+  const double* pu = u.begin();
+  const int* psz = size.begin();
+  const double* pp = prob.begin();
+  const double* ps = s.begin();
+  const double* pr = r.begin();
+  const R_xlen_t ns = size.size(), np = prob.size(), n_s = s.size(), nr = r.size();
+  int* pout = out.begin();
+  int na_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
+  #endif
+  for (int i = 0; i < n_draws; ++i) {
+    const int ni = psz[i % ns];
+    const double pi = pp[i % np];
+    const double si = ps[i % n_s];
+    const double ri = pr[i % nr];
+    if (ni == NA_INTEGER || ISNAN(pi) || ISNAN(si) || ISNAN(ri) || !qpd2::check_qpd2_full_domain(ni, pi, si, ri)) {
+      pout[i] = NA_INTEGER;
+      na_flag = 1;
+      continue;
+    }
+    pout[i] = qpd2::qpd2_rng_inversion_u(pu[i], ni, pi, si, ri);
+  }
+
+  if (na_flag) Rf_warning("NAs produced");
+  return out;
+}
+
+// =============================================================================
+// LKD & ZILKD Vectorized C++ Exports
+// =============================================================================
+
+// [[Rcpp::export]]
+NumericVector dlkd_cpp(const NumericVector& x,
+                       const NumericVector& mu,
+                       const NumericVector& phi,
+                       const NumericVector& beta,
+                       bool log_p = false,
+                       bool truncate = false,
+                       int t_cap = -1,
+                       int n_threads = 1) {
+  const R_xlen_t m = x.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+
+  const double* px = x.begin();
+  const double* pmu = mu.begin();
+  const double* pphi = phi.begin();
+  const double* pbeta = beta.begin();
+  double* pout = out.begin();
+
+  int non_int_flag = 0;
+  int nan_domain_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag) if(n_threads > 1 && m > 512)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    const double xi = px[i];
+    const double mui = pmu[i];
+    const double phii = pphi[i];
+    const double betai = pbeta[i];
+
+    if (ISNAN(xi) || ISNAN(mui) || ISNAN(phii) || ISNAN(betai)) {
+      pout[i] = NA_REAL;
+      continue;
+    }
+    if (mui <= 0.0 || phii <= 0.0 || betai >= 1.0) {
+      pout[i] = R_NaN;
+      nan_domain_flag = 1;
+      continue;
+    }
+    if (xi < 0.0) {
+      pout[i] = log_p ? R_NegInf : 0.0;
+      continue;
+    }
+    const double rx = std::round(xi);
+    if (std::abs(xi - rx) > 1e-7 * std::max(1.0, std::abs(xi))) {
+      non_int_flag = 1;
+      pout[i] = log_p ? R_NegInf : 0.0;
+      continue;
+    }
+    const int yi = static_cast<int>(rx);
+    double lp;
+    if (truncate) {
+      lkd::TruncEval tv = lkd::eval_trunc_orth(yi, mui, phii, betai, 0, t_cap);
+      lp = tv.valid ? tv.ll_trunc : R_NegInf;
+    } else {
+      lp = lkd::logpmf_orth(yi, mui, phii, betai);
+    }
+    pout[i] = log_p ? lp : std::exp(lp);
+  }
+
+  if (non_int_flag) Rf_warning("non-integer x in dlkd");
+  if (nan_domain_flag) Rf_warning("NaNs produced (invalid LKD parameters)");
+  return out;
+}
+
+// [[Rcpp::export]]
+NumericVector plkd_cpp(const NumericVector& q,
+                       const NumericVector& mu,
+                       const NumericVector& phi,
+                       const NumericVector& beta,
+                       bool lower_tail = true,
+                       bool log_p = false,
+                       bool truncate = false,
+                       int t_cap = -1,
+                       int n_threads = 1) {
+  const R_xlen_t m = q.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+
+  const double* pq = q.begin();
+  const double* pmu = mu.begin();
+  const double* pphi = phi.begin();
+  const double* pbeta = beta.begin();
+  double* pout = out.begin();
+  int nan_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(pq[i]) || ISNAN(pmu[i]) || ISNAN(pphi[i]) || ISNAN(pbeta[i])) {
+      pout[i] = NA_REAL;
+      continue;
+    }
+    const double val = lkd::lkd_cdf_scalar(pq[i], pmu[i], pphi[i], pbeta[i], lower_tail, log_p, truncate, t_cap);
+    if (std::isnan(val)) nan_flag = 1;
+    pout[i] = val;
+  }
+
+  if (nan_flag) Rf_warning("NaNs produced");
+  return out;
+}
+
+// [[Rcpp::export]]
+NumericVector qlkd_cpp(const NumericVector& p,
+                       const NumericVector& mu,
+                       const NumericVector& phi,
+                       const NumericVector& beta,
+                       bool lower_tail = true,
+                       bool log_p = false,
+                       bool truncate = false,
+                       int t_cap = -1,
+                       int n_threads = 1) {
+  const R_xlen_t m = p.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+
+  const double* pin = p.begin();
+  const double* pmu = mu.begin();
+  const double* pphi = phi.begin();
+  const double* pbeta = beta.begin();
+  double* pout = out.begin();
+  int nan_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(pin[i]) || ISNAN(pmu[i]) || ISNAN(pphi[i]) || ISNAN(pbeta[i])) {
+      pout[i] = NA_REAL;
+      continue;
+    }
+    const double val = lkd::lkd_quantile_scalar(pin[i], pmu[i], pphi[i], pbeta[i], lower_tail, log_p, truncate, t_cap);
+    if (std::isnan(val)) nan_flag = 1;
+    pout[i] = val;
+  }
+
+  if (nan_flag) Rf_warning("NaNs produced");
+  return out;
+}
+
+// method_code: 0 = auto, 1 = inversion, 2 = branching
+// [[Rcpp::export]]
+IntegerVector rlkd_cpp(int n_draws,
+                       const NumericVector& mu,
+                       const NumericVector& phi,
+                       const NumericVector& beta,
+                       int method_code = 0,
+                       bool truncate = false,
+                       int t_cap = -1,
+                       int n_threads = 1) {
+  IntegerVector out(n_draws);
+  if (n_draws == 0) return out;
+
+  // Draw deterministic master seed from R RNG prior to OpenMP region (100% set.seed() reproducible!)
+  const uint64_t master_seed = draw_master_seed();
+  const double* pmu = mu.begin();
+  const double* pphi = phi.begin();
+  const double* pbeta = beta.begin();
+  const R_xlen_t nmu = mu.size(), nphi = phi.size(), nbeta = beta.size();
+  int* pout = out.begin();
+  int na_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
+  #endif
+  for (int i = 0; i < n_draws; ++i) {
+    const double mui = pmu[i % nmu];
+    const double phii = pphi[i % nphi];
+    const double betai = pbeta[i % nbeta];
+    if (ISNAN(mui) || ISNAN(phii) || ISNAN(betai) || mui <= 0.0 || phii <= 0.0 || betai >= 1.0) {
+      pout[i] = NA_INTEGER;
+      na_flag = 1;
+      continue;
+    }
+    // Per-index deterministic SplitMix64 -> mt19937_64 guarantees identical output for n.threads = 1 vs k!
+    uint64_t seed_i = master_seed + static_cast<uint64_t>(i) * 0x9e3779b97f4a7c15ULL;
+    std::mt19937_64 rng(detail::splitmix64(seed_i));
+
+    if (method_code == 2) {
+      pout[i] = lkd::rlkd_branching(mui, phii, betai, rng);
+    } else if (method_code == 1) {
+      pout[i] = lkd::rlkd_inversion(mui, phii, betai, truncate, t_cap, rng);
+    } else {
+      pout[i] = lkd::rlkd_auto(mui, phii, betai, truncate, t_cap, rng);
+    }
+  }
+
+  if (na_flag) Rf_warning("NAs produced");
+  return out;
+}
+
+// =============================================================================
+// ZILKD Vectorized C++ Exports
+// =============================================================================
+
+// [[Rcpp::export]]
+NumericVector dzilkd_cpp(const NumericVector& x,
+                         const NumericVector& mu,
+                         const NumericVector& phi,
+                         const NumericVector& beta,
+                         const NumericVector& pi,
+                         bool log_p = false,
+                         bool truncate = false,
+                         int t_cap = -1,
+                         int n_threads = 1) {
+  const R_xlen_t m = x.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+
+  const double* px = x.begin();
+  const double* pmu = mu.begin();
+  const double* pphi = phi.begin();
+  const double* pbeta = beta.begin();
+  const double* ppi = pi.begin();
+  double* pout = out.begin();
+  int non_int_flag = 0, nan_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_flag) if(n_threads > 1 && m > 512)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    const double xi = px[i];
+    if (ISNAN(xi) || ISNAN(pmu[i]) || ISNAN(pphi[i]) || ISNAN(pbeta[i]) || ISNAN(ppi[i])) {
+      pout[i] = NA_REAL;
+      continue;
+    }
+    if (pmu[i] <= 0.0 || pphi[i] <= 0.0 || pbeta[i] >= 1.0 || ppi[i] < 0.0 || ppi[i] > 1.0) {
+      pout[i] = R_NaN;
+      nan_flag = 1;
+      continue;
+    }
+    if (xi < 0.0) {
+      pout[i] = log_p ? R_NegInf : 0.0;
+      continue;
+    }
+    const double rx = std::round(xi);
+    if (std::abs(xi - rx) > 1e-7 * std::max(1.0, std::abs(xi))) {
+      non_int_flag = 1;
+      pout[i] = log_p ? R_NegInf : 0.0;
+      continue;
+    }
+    const double lp = lkd::zilkd_logpmf_scalar(static_cast<int>(rx), pmu[i], pphi[i], pbeta[i], ppi[i], truncate, t_cap);
+    pout[i] = log_p ? lp : std::exp(lp);
+  }
+  if (non_int_flag) Rf_warning("non-integer x in dzilkd");
+  if (nan_flag) Rf_warning("NaNs produced (invalid ZILKD parameters)");
+  return out;
+}
+
+// [[Rcpp::export]]
+NumericVector pzilkd_cpp(const NumericVector& q,
+                         const NumericVector& mu,
+                         const NumericVector& phi,
+                         const NumericVector& beta,
+                         const NumericVector& pi,
+                         bool lower_tail = true,
+                         bool log_p = false,
+                         bool truncate = false,
+                         int t_cap = -1,
+                         int n_threads = 1) {
+  const R_xlen_t m = q.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+  int nan_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(q[i]) || ISNAN(mu[i]) || ISNAN(phi[i]) || ISNAN(beta[i]) || ISNAN(pi[i])) {
+      out[i] = NA_REAL;
+      continue;
+    }
+    const double val = lkd::zilkd_cdf_scalar(q[i], mu[i], phi[i], beta[i], pi[i], lower_tail, log_p, truncate, t_cap);
+    if (std::isnan(val)) nan_flag = 1;
+    out[i] = val;
+  }
+  if (nan_flag) Rf_warning("NaNs produced");
+  return out;
+}
+
+// [[Rcpp::export]]
+NumericVector qzilkd_cpp(const NumericVector& p,
+                         const NumericVector& mu,
+                         const NumericVector& phi,
+                         const NumericVector& beta,
+                         const NumericVector& pi,
+                         bool lower_tail = true,
+                         bool log_p = false,
+                         bool truncate = false,
+                         int t_cap = -1,
+                         int n_threads = 1) {
+  const R_xlen_t m = p.size();
+  NumericVector out(m);
+  if (m == 0) return out;
+  int nan_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(p[i]) || ISNAN(mu[i]) || ISNAN(phi[i]) || ISNAN(beta[i]) || ISNAN(pi[i])) {
+      out[i] = NA_REAL;
+      continue;
+    }
+    const double val = lkd::zilkd_quantile_scalar(p[i], mu[i], phi[i], beta[i], pi[i], lower_tail, log_p, truncate, t_cap);
+    if (std::isnan(val)) nan_flag = 1;
+    out[i] = val;
+  }
+  if (nan_flag) Rf_warning("NaNs produced");
+  return out;
+}
+
+// [[Rcpp::export]]
+IntegerVector rzilkd_cpp(int n_draws,
+                         const NumericVector& mu,
+                         const NumericVector& phi,
+                         const NumericVector& beta,
+                         const NumericVector& pi,
+                         bool truncate = false,
+                         int t_cap = -1,
+                         int n_threads = 1) {
+  IntegerVector out(n_draws);
+  if (n_draws == 0) return out;
+
+  const uint64_t master_seed = draw_master_seed();
+  const double* pmu = mu.begin();
+  const double* pphi = phi.begin();
+  const double* pbeta = beta.begin();
+  const double* ppi = pi.begin();
+  const R_xlen_t nmu = mu.size(), nphi = phi.size(), nbeta = beta.size(), npi = pi.size();
+  int* pout = out.begin();
+  int na_flag = 0;
+
+  #ifdef _OPENMP
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
+  #endif
+  for (int i = 0; i < n_draws; ++i) {
+    const double mui = pmu[i % nmu];
+    const double phii = pphi[i % nphi];
+    const double betai = pbeta[i % nbeta];
+    const double pii = ppi[i % npi];
+    if (ISNAN(mui) || ISNAN(phii) || ISNAN(betai) || ISNAN(pii) ||
+        mui <= 0.0 || phii <= 0.0 || betai >= 1.0 || pii < 0.0 || pii > 1.0) {
+      pout[i] = NA_INTEGER;
+      na_flag = 1;
+      continue;
+    }
+    uint64_t seed_i = master_seed + static_cast<uint64_t>(i) * 0x9e3779b97f4a7c15ULL;
+    std::mt19937_64 rng(detail::splitmix64(seed_i));
+    std::uniform_real_distribution<double> unif(0.0, 1.0);
+    if (unif(rng) < pii) {
+      pout[i] = 0;
+    } else {
+      pout[i] = lkd::rlkd_auto(mui, phii, betai, truncate, t_cap, rng);
+    }
+  }
+
+  if (na_flag) Rf_warning("NAs produced");
+  return out;
+}
+
+// =============================================================================
+// Internal Verification Exports (for testthat derivative & Fisher checks)
+// =============================================================================
+
+// [[Rcpp::export]]
+List qpd2_deriv_test_cpp(int y, int n, double p, double s, double r) {
+  qpd2::QPD2Deriv d = qpd2::qpd2_deriv_scalar(y, n, p, s, r, 2, true);
+  arma::mat33 F = qpd2::qpd2_canonical_fisher_scalar(n, p, s, r);
+  return List::create(
+    _["valid"] = d.valid, _["ll"] = d.ll,
+    _["grad"] = NumericVector::create(d.dp, d.ds, d.dr),
+    _["hess"] = NumericMatrix(3, 3, NumericVector::create(
+      d.dpp, d.dps, d.dpr,
+      d.dps, d.dss, d.dsr,
+      d.dpr, d.dsr, d.drr
+    ).begin()),
+    _["fisher"] = F
+  );
+}
+
+// [[Rcpp::export]]
+List lkd_deriv_test_cpp(int y, double mu, double phi, double beta, bool truncate = false, int t_cap = -1) {
+  if (truncate) {
+    lkd::TruncEval tv = lkd::eval_trunc_orth(y, mu, phi, beta, 2, t_cap);
+    return List::create(
+      _["valid"] = tv.valid, _["ll"] = tv.ll_trunc, _["t.used"] = tv.t_used,
+      _["log.Kt"] = tv.log_Kt, _["mu.t"] = tv.mu_t, _["var.t"] = tv.var_t,
+      _["grad"] = NumericVector::create(tv.g_mu, tv.g_phi, tv.g_beta),
+      _["hess"] = NumericMatrix(3, 3, NumericVector::create(
+        tv.h_mumu, tv.h_muphi, tv.h_mubeta,
+        tv.h_muphi, tv.h_phiphi, tv.h_phibeta,
+        tv.h_mubeta, tv.h_phibeta, tv.h_betabeta
+      ).begin())
+    );
+  }
+  lkd::ObsDerivs d = lkd::derivs_orth(y, mu, phi, beta, 2);
+  return List::create(
+    _["valid"] = d.valid, _["ll"] = d.ll,
+    _["grad"] = NumericVector::create(d.g_mu, d.g_phi, d.g_beta),
+    _["hess"] = NumericMatrix(3, 3, NumericVector::create(
+      d.h_mumu, d.h_muphi, d.h_mubeta,
+      d.h_muphi, d.h_phiphi, d.h_phibeta,
+      d.h_mubeta, d.h_phibeta, d.h_betabeta
+    ).begin())
+  );
+}
