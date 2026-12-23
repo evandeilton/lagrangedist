@@ -4,9 +4,68 @@
 \name{lagrangedist-package}
 \alias{lagrangedist}
 \alias{lagrangedist-package}
-\title{lagrangedist: Lagrangian and Quasi-Probability Discrete Distribution Families}
+\title{lagrangedist: Lagrangian and Quasi-Probability Discrete Distributions}
 \description{
-Implements discrete Lagrangian and quasi-probability distribution families based on Consul and Famoye (2006, ISBN:978-0-8176-4365-2), including the Quasi-Binomial II ('QBD2'), Quasi-Polya II ('QPD2'), orthogonally parameterized Lagrangian Katz ('LKD'), truncated normalized LKD, and Zero-Inflated LKD ('ZILKD') distributions. Provides vectorized density, distribution, quantile, and random generation functions along with header-only 'C++17' analytical log-likelihood, score, Hessian, and Fisher information kernels via 'RcppArmadillo' and 'OpenMP' for maximum numerical stability and computational performance.
+Density, distribution, quantile and random generation functions for count
+and bounded count distributions described by Consul and Famoye (2006).
+}
+\details{
+\subsection{Distribution families}{
+
+\tabular{lll}{
+\strong{Functions} \tab \strong{Distribution} \tab \strong{Support} \cr
+\code{\link[=dlkd]{dlkd()}} \tab Lagrangian Katz, also truncated and normalized \tab
+counts, or finite \cr
+\code{\link[=dzilkd]{dzilkd()}} \tab Zero-inflated Lagrangian Katz \tab counts, or finite \cr
+\code{\link[=dqbd2]{dqbd2()}} \tab Quasi-binomial of type II \tab 0 to \code{size} \cr
+\code{\link[=dqpd2]{dqpd2()}} \tab Quasi-Polya of type II \tab 0 to \code{size}
+}
+Each family has the usual four functions, with prefixes \code{d}, \code{p}, \code{q} and
+\code{r}.
+}
+
+\subsection{C++ header interface}{
+
+The computations are implemented in headers installed with the package,
+which other packages can use through \verb{LinkingTo: Rcpp, RcppArmadillo, lagrangedist} in \code{DESCRIPTION} and \verb{#include <lagrangedist.h>} in the C++
+sources. The interface consists of scalar functions in two namespaces:
+\tabular{lll}{
+\strong{Namespace} \tab \strong{Name} \tab \strong{Content} \cr
+\code{lkd} \tab \code{logpmf_orth} \tab log mass \cr
+\code{lkd} \tab \code{logpmf_mubbeta} \tab log mass \cr
+\code{lkd} \tab \code{derivs_orth} \tab derivatives \cr
+\code{lkd} \tab \code{eval_trunc_orth} \tab truncated form \cr
+\code{lkd} \tab \code{lkd_cdf_scalar} \tab distribution \cr
+\code{lkd} \tab \code{lkd_quantile_scalar} \tab quantile \cr
+\code{lkd} \tab \code{rlkd_inversion} \tab sampling \cr
+\code{lkd} \tab \code{rlkd_branching} \tab sampling \cr
+\code{lkd} \tab \code{rlkd_auto} \tab sampling \cr
+\code{lkd} \tab \code{zilkd_logpmf_scalar} \tab zero-inflated log mass \cr
+\code{lkd} \tab \code{zilkd_cdf_scalar} \tab zero-inflated distribution \cr
+\code{lkd} \tab \code{zilkd_quantile_scalar} \tab zero-inflated quantile \cr
+\code{qpd2} \tab \code{check_qpd2_full_domain} \tab parameter check \cr
+\code{qpd2} \tab \code{qpd2_logpmf_scalar} \tab log mass \cr
+\code{qpd2} \tab \code{qpd2_deriv_scalar} \tab derivatives \cr
+\code{qpd2} \tab \code{qpd2_canonical_fisher_scalar} \tab information \cr
+\code{qpd2} \tab \code{qpd2_cdf_scalar} \tab distribution \cr
+\code{qpd2} \tab \code{qpd2_quantile_scalar} \tab quantile \cr
+\code{qpd2} \tab \code{qpd2_rng_inversion_u} \tab sampling \cr
+\code{qpd2} \tab \code{AliasTable} \tab sampling
+}
+Both namespaces are inside \code{lagrangedist}. Derivatives from the functions
+\code{derivs_orth} and \code{eval_trunc_orth} are taken with respect to
+\eqn{(\mu, \phi, \beta)}{(mu, phi, beta)}; those of \code{qpd2_deriv_scalar} and
+the expected information matrix are with respect to
+\eqn{(p, s, r)}{(p, s, r)}. \code{eval_trunc_orth} also gives the normalizing
+constant and the moments, and the sampling functions of \code{lkd} take a
+user-supplied generator.
+The argument \code{order} of the derivative functions selects the value only
+(0), the gradient (1) or the gradient and Hessian (2).
+}
+}
+\references{
+Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
+Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
 }
 \seealso{
 Useful links:

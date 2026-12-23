@@ -1,3 +1,63 @@
+#' lagrangedist: Lagrangian and Quasi-Probability Discrete Distributions
+#'
+#' Density, distribution, quantile and random generation functions for count
+#' and bounded count distributions described by Consul and Famoye (2006).
+#'
+#' @details
+#' ## Distribution families
+#' \tabular{lll}{
+#'   **Functions** \tab **Distribution** \tab **Support** \cr
+#'   [dlkd()] \tab Lagrangian Katz, also truncated and normalized \tab
+#'     counts, or finite \cr
+#'   [dzilkd()] \tab Zero-inflated Lagrangian Katz \tab counts, or finite \cr
+#'   [dqbd2()] \tab Quasi-binomial of type II \tab 0 to `size` \cr
+#'   [dqpd2()] \tab Quasi-Polya of type II \tab 0 to `size`
+#' }
+#' Each family has the usual four functions, with prefixes `d`, `p`, `q` and
+#' `r`.
+#'
+#' ## C++ header interface
+#' The computations are implemented in headers installed with the package,
+#' which other packages can use through `LinkingTo: Rcpp, RcppArmadillo,
+#' lagrangedist` in `DESCRIPTION` and `#include <lagrangedist.h>` in the C++
+#' sources. The interface consists of scalar functions in two namespaces:
+#' \tabular{lll}{
+#'   **Namespace** \tab **Name** \tab **Content** \cr
+#'   `lkd` \tab `logpmf_orth` \tab log mass \cr
+#'   `lkd` \tab `logpmf_mubbeta` \tab log mass \cr
+#'   `lkd` \tab `derivs_orth` \tab derivatives \cr
+#'   `lkd` \tab `eval_trunc_orth` \tab truncated form \cr
+#'   `lkd` \tab `lkd_cdf_scalar` \tab distribution \cr
+#'   `lkd` \tab `lkd_quantile_scalar` \tab quantile \cr
+#'   `lkd` \tab `rlkd_inversion` \tab sampling \cr
+#'   `lkd` \tab `rlkd_branching` \tab sampling \cr
+#'   `lkd` \tab `rlkd_auto` \tab sampling \cr
+#'   `lkd` \tab `zilkd_logpmf_scalar` \tab zero-inflated log mass \cr
+#'   `lkd` \tab `zilkd_cdf_scalar` \tab zero-inflated distribution \cr
+#'   `lkd` \tab `zilkd_quantile_scalar` \tab zero-inflated quantile \cr
+#'   `qpd2` \tab `check_qpd2_full_domain` \tab parameter check \cr
+#'   `qpd2` \tab `qpd2_logpmf_scalar` \tab log mass \cr
+#'   `qpd2` \tab `qpd2_deriv_scalar` \tab derivatives \cr
+#'   `qpd2` \tab `qpd2_canonical_fisher_scalar` \tab information \cr
+#'   `qpd2` \tab `qpd2_cdf_scalar` \tab distribution \cr
+#'   `qpd2` \tab `qpd2_quantile_scalar` \tab quantile \cr
+#'   `qpd2` \tab `qpd2_rng_inversion_u` \tab sampling \cr
+#'   `qpd2` \tab `AliasTable` \tab sampling
+#' }
+#' Both namespaces are inside `lagrangedist`. Derivatives from the functions
+#' `derivs_orth` and `eval_trunc_orth` are taken with respect to
+#' \eqn{(\mu, \phi, \beta)}{(mu, phi, beta)}; those of `qpd2_deriv_scalar` and
+#' the expected information matrix are with respect to
+#' \eqn{(p, s, r)}{(p, s, r)}. `eval_trunc_orth` also gives the normalizing
+#' constant and the moments, and the sampling functions of `lkd` take a
+#' user-supplied generator.
+#' The argument `order` of the derivative functions selects the value only
+#' (0), the gradient (1) or the gradient and Hessian (2).
+#'
+#' @references
+#' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
+#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#'
 #' @keywords internal
 "_PACKAGE"
 

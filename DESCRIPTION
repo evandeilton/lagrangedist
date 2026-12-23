@@ -1,20 +1,18 @@
 Package: lagrangedist
-Title: Lagrangian and Quasi-Probability Discrete Distribution Families
+Title: Lagrangian and Quasi-Probability Discrete Distributions
 Version: 0.1.0
 Authors@R: c(person(given = "José Evandeilton",
                     family = "Lopes",
                     role = c("aut", "cre"),
                     email = "evandeilton@gmail.com",
                     comment = c(ORCID = "0009-0007-5887-4084")))
-Description: Implements discrete Lagrangian and quasi-probability distribution
-    families based on Consul and Famoye (2006, ISBN:978-0-8176-4365-2),
-    including the Quasi-Binomial II ('QBD2'), Quasi-Polya II ('QPD2'),
-    orthogonally parameterized Lagrangian Katz ('LKD'), truncated normalized
-    LKD, and Zero-Inflated LKD ('ZILKD') distributions. Provides vectorized
-    density, distribution, quantile, and random generation functions along
-    with header-only 'C++17' analytical log-likelihood, score, Hessian, and
-    Fisher information kernels via 'RcppArmadillo' and 'OpenMP' for maximum
-    numerical stability and computational performance.
+Description: Density, distribution, quantile and random generation
+    functions for discrete distributions described by Consul and Famoye (2006)
+    <doi:10.1007/0-8176-4477-6>: the Lagrangian Katz distribution in a mean
+    and dispersion parameterization, with truncated and zero-inflated forms,
+    and the quasi-binomial and quasi-Polya distributions of type II. The
+    computations are provided as header-only 'C++' code, including derivatives
+    of the log mass function, for use by other packages through 'LinkingTo'.
 License: MIT + file LICENSE
 URL: https://github.com/evandeilton/lagrangedist
 BugReports: https://github.com/evandeilton/lagrangedist/issues
@@ -29,6 +27,7 @@ LinkingTo:
     Rcpp,
     RcppArmadillo
 Suggests:
+    MASS,
     numDeriv,
     testthat (>= 3.1.5)
 Config/testthat/edition: 3

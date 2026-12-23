@@ -6,11 +6,7 @@
 \alias{plkd}
 \alias{qlkd}
 \alias{rlkd}
-\alias{dzilkd}
-\alias{pzilkd}
-\alias{qzilkd}
-\alias{rzilkd}
-\title{Orthogonally Parameterized Lagrangian Katz (LKD) and Zero-Inflated LKD Distributions}
+\title{The Lagrangian Katz Distribution}
 \usage{
 dlkd(
   x,
@@ -61,112 +57,301 @@ rlkd(
   t.cap = NULL,
   n.threads = 1L
 )
-
-dzilkd(
-  x,
-  mu,
-  phi = 1,
-  beta = 0,
-  pi = 0,
-  b = NULL,
-  log = FALSE,
-  truncate = FALSE,
-  t.cap = NULL,
-  n.threads = 1L
-)
-
-pzilkd(
-  q,
-  mu,
-  phi = 1,
-  beta = 0,
-  pi = 0,
-  b = NULL,
-  lower.tail = TRUE,
-  log.p = FALSE,
-  truncate = FALSE,
-  t.cap = NULL,
-  n.threads = 1L
-)
-
-qzilkd(
-  p,
-  mu,
-  phi = 1,
-  beta = 0,
-  pi = 0,
-  b = NULL,
-  lower.tail = TRUE,
-  log.p = FALSE,
-  truncate = FALSE,
-  t.cap = NULL,
-  n.threads = 1L
-)
-
-rzilkd(
-  n,
-  mu,
-  phi = 1,
-  beta = 0,
-  pi = 0,
-  b = NULL,
-  truncate = FALSE,
-  t.cap = NULL,
-  n.threads = 1L
-)
 }
 \arguments{
-\item{x, q}{Vector of quantiles.}
+\item{x, q}{Numeric vector of quantiles. \code{dlkd} and \code{dzilkd} give probability
+zero, with a warning, to non-integer \code{x}; \code{plkd} and \code{pzilkd} round \code{q}
+down.}
 
-\item{mu}{Vector of positive mean parameters.}
+\item{mu}{Numeric vector of positive mean parameters.}
 
-\item{phi}{Vector of positive dispersion indices (\eqn{\phi = \mathrm{Var}(Y)/\mu}).
-Ignored if \code{b} is explicitly provided.}
+\item{phi}{Numeric vector of positive dispersion indices,
+\eqn{\mathrm{Var}(Y)/\mu}{Var(Y)/mu} on the non-truncated domain.
+Ignored if \code{b} is given.}
 
-\item{beta}{Vector of shape parameters (\eqn{\beta < 1}; \eqn{\beta = 0} gives
-the Generalized Poisson distribution; canonical branch is \eqn{\beta \in [0, 1)}).}
+\item{beta}{Numeric vector of shape parameters, \code{beta < 1}.}
 
-\item{b}{Optional vector of original Lagrangian dispersion parameters
-(\eqn{b + \beta < 1}); when non-\code{NULL}, \code{phi} is computed from \verb{(b, beta)}.}
+\item{b}{Optional numeric vector of Lagrangian parameters with
+\code{b + beta < 1}, used instead of \code{phi}. It is convenient when the model is
+stated in the Lagrangian parameters; for example, \code{b = 0} with
+\verb{0 < beta < 1} gives the NB1 distribution. If \code{b} is given, the lengths of
+\code{b} and \code{beta} must be equal or one a multiple of the other.}
 
-\item{log, log.p}{Logical; if \code{TRUE}, probabilities are given on the log scale.}
+\item{log, log.p}{Logical; if \code{TRUE}, probabilities are given as logarithms.}
 
-\item{truncate}{Logical; if \code{TRUE}, evaluates the truncated normalized LKD
-on its maximal valid finite support (or \code{t.cap}).}
+\item{truncate}{Logical; if \code{TRUE}, the truncated and normalized
+distribution is used.}
 
-\item{t.cap}{Optional positive integer truncation cap (used when \code{truncate = TRUE}).}
+\item{t.cap}{Upper truncation point, a single positive integer or \code{NULL};
+it has an effect only when the argument \code{truncate} is \code{TRUE}.}
 
-\item{n.threads}{Number of OpenMP threads (default \code{1L}).}
+\item{n.threads}{Single integer, the number of OpenMP threads. Threads are
+used only for long inputs and when OpenMP is available.}
 
 \item{lower.tail}{Logical; if \code{TRUE} (default), probabilities are
-\eqn{P[X \le x]}, otherwise \eqn{P[X > x]}.}
+\eqn{P(Y \le q)}{P(Y <= q)}, otherwise \eqn{P(Y > q)}{P(Y > q)}.}
 
-\item{p}{Vector of probabilities.}
+\item{p}{Numeric vector of probabilities.}
 
-\item{n}{Number of observations to generate. If \code{length(n) > 1}, the length
-is taken to be the number required.}
+\item{n}{Number of observations. If \code{length(n) > 1}, the length is taken to
+be the number required.}
 
-\item{method}{Random generation algorithm: \code{"auto"} (default), \code{"inversion"},
-or \code{"branching"} (Galton-Watson branching process from Chapter 16).}
-
-\item{pi}{Vector of structural zero-inflation probabilities in \verb{[0, 1]}
-(for \code{zilkd}).}
+\item{method}{Sampling algorithm: \code{"auto"} (default), \code{"inversion"} or
+\code{"branching"}.}
 }
 \value{
-A numeric vector (\verb{d*}, \verb{p*}, \verb{q*}) or integer vector (\verb{r*}).
-Counts are handled as integers: when a result depends on counts above
-\code{.Machine$integer.max}, or needs a sum too long to evaluate, it is \code{NaN}
-(\code{NA} for \verb{r*}) with a warning.
+\code{dlkd}, \code{plkd} and \code{qlkd} return a numeric vector whose length is the
+largest of the lengths of the first argument and of the parameters (\code{mu},
+\code{beta}, and \code{phi} or \code{b}), which are recycled to it; it has length zero if
+any of them has length zero. \code{dlkd} gives the (log) mass, \code{plkd} the (log)
+cumulative or upper tail probability, and \code{qlkd} the quantile, which for
+probability one with \code{lower.tail = TRUE} (zero with \code{lower.tail = FALSE})
+is \code{Inf}, or the truncation point when the distribution is truncated. \code{rlkd} returns an integer vector of length \code{n}, with the
+parameters recycled to length \code{n}; a parameter of length zero gives \code{NA}
+with a warning, and a negative or missing \code{n} is an error.
+
+An \code{NA} or \code{NaN} argument gives \code{NA}. Invalid parameters (\code{mu <= 0},
+\code{phi <= 0}, \code{beta >= 1}) and probabilities outside \eqn{[0, 1]}{[0, 1]} give
+\code{NaN} with a warning (\code{NA} for \code{rlkd}). Infinite \code{mu} or \code{phi} and
+\code{beta = -Inf} are not valid values but are not always rejected: the result
+is \code{NaN}, \code{NA} or a degenerate value. If \code{b} is given, \code{beta >= 1} or
+\code{b + beta >= 1} gives \code{NA}.
 }
 \description{
-Density, distribution function, quantile function, and random generation for
-the Lagrangian Katz Distribution (\code{lkd}), its truncated normalized variant
-for underdispersion, and the Zero-Inflated LKD (\code{zilkd}), in the orthogonal
-variance-shape parameterization \eqn{(\mu, \phi, \beta)} with
-\eqn{E[Y] = \mu} and \eqn{\mathrm{Var}(Y) = \phi \mu} (Consul and Famoye,
-2006, Chapter 12).
+Density, distribution function, quantile function and random generation for
+the Lagrangian Katz distribution (LKD) of Consul and Famoye (2006,
+Chapter 12), parameterized by its mean \code{mu}, its dispersion index \code{phi} and
+a shape parameter \code{beta}. A truncated and normalized form on a finite
+support is available for dispersion values outside the domain of the
+distribution on all non-negative integers.
+}
+\details{
+\subsection{Probability mass function}{
+
+In the original parameters \eqn{(a, b, \beta)} the probability mass function
+(Consul and Famoye, 2006, p. 241, Eq. 12.1) can be written as
+\deqn{P(Y = y) = \frac{a^{I(y \ge 1)}}{y!}
+  \prod_{j=1}^{y-1} (a + b y + \beta j)
+  \exp\{(a + b y)\,\psi(\beta)\}, \quad y = 0, 1, 2, \ldots,}{P(Y = y) = a^I(y >= 1) / y! * prod_{j=1}^{y-1} (a + b y + beta j) *
+  exp((a + b y) psi(beta)), y = 0, 1, 2, ...,}
+where empty products equal 1, \eqn{\psi(\beta) = \log(1 - \beta)/\beta}{psi(beta) = log(1 - beta)/beta}
+and \eqn{\psi(0) = -1}{psi(0) = -1}. The functions use
+\deqn{w = \sqrt{(1 - \beta)/\phi}, \quad a = \mu w, \quad
+  b = 1 - \beta - w,}{w = sqrt((1 - beta)/phi), a = mu w, b = 1 - beta - w,}
+with \eqn{\mu > 0}{mu > 0}, \eqn{\phi > 0}{phi > 0} and
+\eqn{\beta < 1}{beta < 1}.
+}
+
+\subsection{Domain on all non-negative integers}{
+
+The mass function is positive for every \eqn{y \ge 0}{y >= 0} and sums to
+one (\eqn{b \ge 0}{b >= 0} and \eqn{b + \beta \ge 0}{b + beta >= 0}) when
+\deqn{\phi \ge \phi_{\min}(\beta) =
+  \max\{1 - \beta,\; 1/(1 - \beta)\}.}{phi >= phi_min(beta) = max(1 - beta, 1/(1 - beta)).}
+On this domain
+\deqn{E(Y) = \mu, \qquad \mathrm{Var}(Y) = \phi\mu}{E(Y) = mu, Var(Y) = phi mu}
+(Consul and Famoye, 2006, p. 243, Eq. 12.12). Since
+\eqn{\phi_{\min}(\beta) \ge 1}{phi_min(beta) >= 1}, this domain covers
+equidispersion and overdispersion only.
+}
+
+\subsection{Special cases}{
+
+\itemize{
+\item \eqn{\beta = 0}{beta = 0}, \eqn{\phi = 1}{phi = 1}: Poisson with
+mean \eqn{\mu}{mu}.
+\item \eqn{\beta = 0}{beta = 0}: generalized Poisson (Consul and Famoye,
+2006, p. 165, Eq. 9.1) with \eqn{\theta = \mu/\sqrt{\phi}}{theta = mu/sqrt(phi)}
+and \eqn{\lambda = 1 - 1/\sqrt{\phi}}{lambda = 1 - 1/sqrt(phi)}.
+\item \eqn{0 < \beta < 1}{0 < beta < 1}, \eqn{\phi = 1/(1 - \beta)}{phi = 1/(1 - beta)}
+(that is, \eqn{b = 0}{b = 0}): negative binomial of type 1 (NB1),
+\code{dnbinom(y, size = mu * (1 - beta) / beta, prob = 1 - beta)}.
+\item \eqn{0 < \beta < 1}{0 < beta < 1} and
+\eqn{\phi \ge 1/(1 - \beta)}{phi >= 1/(1 - beta)}: the generalized
+negative binomial distribution of Jain and Consul (1971), with
+\eqn{\theta = \beta}{theta = beta}, \eqn{m = a/\beta}{m = a/beta} and
+second parameter \eqn{1 + b/\beta}{1 + b/beta} (Consul and Famoye,
+2006, p. 241).
+\item \eqn{\mu = n\theta}{mu = n theta}, \eqn{\phi = 1 - \theta}{phi = 1 - theta},
+\eqn{\beta = \theta}{beta = theta} with integer \eqn{n}{n}: the binomial
+\eqn{(n, \theta)}{(n, theta)} distribution, whose support is finite.
+}
+}
+
+\subsection{Two representations of the shape parameter}{
+
+At fixed \eqn{(\mu, \phi)}{(mu, phi)} the mass function is unchanged when
+\eqn{\beta}{beta} is replaced by \eqn{-\beta/(1 - \beta)}{-beta/(1 - beta)}.
+This corresponds to the two representations of the negative binomial and of
+the generalized negative binomial distribution given by Consul and Famoye
+(2006, p. 241). The value of \eqn{\beta}{beta} is therefore identified from
+data only up to this map, and it can be restricted to
+\eqn{0 \le \beta < 1}{0 <= beta < 1} without loss of generality.
+
+The argument \code{b} replaces \code{phi} through
+\eqn{\phi = (1 - \beta)/(1 - b - \beta)^2}{phi = (1 - beta)/(1 - b - beta)^2},
+defined for \eqn{b + \beta < 1}{b + beta < 1}; \code{mu} remains the mean
+parameter, so that \eqn{a = \mu (1 - b - \beta)}{a = mu (1 - b - beta)}.
+}
+}
+\section{Truncated form}{
+
+If \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)}, which includes all
+underdispersed cases \eqn{\phi < 1}{phi < 1}, the factors
+\eqn{a + b y + \beta j}{a + b y + beta j} become non-positive for large
+\eqn{y}{y}. They are all positive for \eqn{y = 0, \ldots, x_{\max}}{y = 0, ..., xmax},
+where
+\deqn{x_{\max} = \max\{1,\; \lceil (a + |\beta|)/d \rceil - 1\}, \qquad
+  d = -\{b + \min(\beta, 0)\} > 0.}{xmax = max(1, ceiling((a + |beta|)/d) - 1),   d = -(b + min(beta, 0)) > 0.}
+With \code{truncate = TRUE} the mass function is restricted to
+\eqn{0, \ldots, t}{0, ..., t} and divided by its sum over that set, where
+\eqn{t = x_{\max}}{t = xmax}, or \code{t.cap} if \code{t.cap} is smaller. The
+construction follows the truncated generalized negative binomial
+distribution (Consul and Famoye, 2006, Section 10.10, pp. 217-218). The
+mean and variance of the truncated distribution are in general \strong{not}
+\code{mu} and \code{phi * mu}; the difference is negligible when
+\eqn{x_{\max}}{xmax} is far in the upper tail and can be large for small
+\code{mu} or \code{phi} (see the examples).
+
+With \code{truncate = TRUE} and \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)},
+the support is unchanged if \code{t.cap} is \code{NULL}, and is truncated at \code{t.cap}
+otherwise.
+
+With \code{truncate = FALSE} (the default) and
+\eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)}, \code{dlkd} returns the
+product formula where all its factors are positive and 0 elsewhere. These
+values are in general \strong{not} a normalized probability mass function, and
+the results of \code{plkd}, \code{qlkd} and \code{rlkd} do not then describe a probability
+distribution. Use \code{truncate = TRUE} in this region.
+}
+
+\section{Numerical evaluation}{
+
+Probabilities are computed on the log scale. The product in the mass
+function is evaluated through log-gamma functions, an Euler-Maclaurin
+expansion or direct summation, depending on its length and sign pattern, and
+\eqn{\psi(\beta)}{psi(beta)} through its Taylor series near
+\eqn{\beta = 0}{beta = 0}. \code{plkd} adds probabilities with the
+log-sum-exp operation and stops when a bound on the remaining tail is
+negligible; for \code{lower.tail = FALSE} and \code{floor(q) >= mu} the upper tail is summed
+directly, without forming \code{1 - F(q)}. \code{qlkd} returns the smallest integer
+\eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a relative tolerance of
+64 machine epsilons. \code{plkd} rounds \code{q} down without tolerance, so that a
+value just below an integer, such as \code{2.9999999999}, is treated as the
+integer below. Counts are handled as integers: when a result depends
+on counts above \code{.Machine$integer.max}, or needs a sum too long to
+evaluate, it is \code{NaN} (\code{NA} for \code{rlkd}) with a warning.
+}
+
+\section{Random generation}{
+
+\code{rlkd} draws one 64-bit seed from the R random number generator and gives
+each observation its own C++ \code{std::mt19937_64} stream. Results are
+reproducible with \code{\link[base:set.seed]{base::set.seed()}} and do not depend on \code{n.threads}; because the
+C++ standard does not fix the algorithms of its distribution classes, they
+may differ between compilers and platforms. The methods are
+\itemize{
+\item \code{"inversion"}: sequential search of the cumulative probabilities
+(Consul and Famoye, 2006, pp. 317-318).
+\item \code{"branching"}: total progeny of a Galton-Watson branching process
+with Poisson (\eqn{\beta = 0}{beta = 0}) or negative binomial
+generations (Consul and Famoye, 2006, Chapter 16). It applies only to
+\eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)} without
+truncation: it ignores \code{truncate} and \code{t.cap}, and for smaller
+\eqn{\phi}{phi} it samples from a different distribution,
+without a warning.
+\item \code{"auto"}: branching when
+\eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)}, no \code{t.cap}
+truncation is requested, and either \code{mu > 25} or the non-negative
+representation of \code{beta} exceeds 0.6; inversion otherwise.
+}
+}
+
+\examples{
+# The mass function sums to one; mean mu and variance phi * mu
+y <- 0:500
+f <- dlkd(y, mu = 3, phi = 2, beta = 0.3)
+m <- sum(y * f)
+c(total = sum(f), mean = m, variance = sum((y - m)^2 * f))
+
+# Poisson and NB1 special cases
+all.equal(dlkd(0:10, mu = 3), dpois(0:10, 3))
+all.equal(dlkd(0:10, mu = 3, phi = 1 / 0.6, beta = 0.4),
+          dnbinom(0:10, size = 3 * 0.6 / 0.4, prob = 0.6))
+
+# beta and -beta / (1 - beta) give the same distribution
+all.equal(dlkd(0:10, mu = 3, phi = 2, beta = 0.3),
+          dlkd(0:10, mu = 3, phi = 2, beta = -0.3 / 0.7))
+
+# Binomial special case, on a finite support
+all.equal(dlkd(0:10, mu = 3, phi = 0.7, beta = 0.3, truncate = TRUE),
+          dbinom(0:10, size = 10, prob = 0.3))
+
+# Distribution and quantile functions
+plkd(0:4, mu = 3, phi = 2, beta = 0.3)
+qlkd(c(0.25, 0.5, 0.75), mu = 3, phi = 2, beta = 0.3)
+plkd(30, mu = 3, phi = 2, beta = 0.3, lower.tail = FALSE, log.p = TRUE)
+
+# Underdispersion with a truncated support: the mean and the variance
+# ratio differ from mu and phi when mu is small
+moments <- function(mu, phi) {
+  y <- 0:100
+  f <- dlkd(y, mu, phi, truncate = TRUE)
+  m <- sum(y * f)
+  c(mu = mu, phi = phi, max = max(y[f > 0]), mean = m,
+    ratio = sum((y - m)^2 * f) / m)
+}
+rbind(moments(3, 0.6), moments(0.3, 0.4))
+
+# Without truncation the values need not sum to one
+sum(dlkd(0:100, mu = 0.3, phi = 0.4))
+
+# Random generation
+set.seed(1)
+r <- rlkd(1000, mu = 3, phi = 2, beta = 0.3)
+c(mean = mean(r), variance = var(r))
+
+plot(0:12, dlkd(0:12, mu = 3, phi = 2, beta = 0.3), type = "h",
+     xlab = "y", ylab = "probability")
+points(0:12, dpois(0:12, 3), pch = 16)
+
+# Maximum likelihood fit to yearly numbers of discoveries, with
+# 0 <= beta < 1 and phi above phi_min(beta). The estimate of beta is at
+# its boundary 0, the generalized Poisson case
+y <- as.integer(datasets::discoveries)
+par_lkd <- function(th) {
+  beta <- th[3]
+  c(mu = exp(th[1]), phi = (1 + exp(th[2])) / (1 - beta), beta = beta)
+}
+nll <- function(th) {
+  p <- par_lkd(th)
+  -sum(dlkd(y, p[["mu"]], p[["phi"]], p[["beta"]], log = TRUE))
+}
+fit <- optim(c(log(mean(y)), 0, 0.2), nll, method = "L-BFGS-B",
+             lower = c(-Inf, -Inf, 0), upper = c(Inf, Inf, 0.95))
+par_lkd(fit$par)
+c(lkd = -fit$value, poisson = sum(dpois(y, mean(y), log = TRUE)))
+
 }
 \references{
-Consul, P. C., & Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
-Birkhauser Boston. ISBN 978-0-8176-4365-2.
+Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
+Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+
+Consul, P. C. and Famoye, F. (1996). Lagrangean Katz family of
+distributions. \emph{Communications in Statistics - Theory and Methods}, 25(2),
+415-434. \doi{10.1080/03610929608831704}
+
+Jain, G. C. and Consul, P. C. (1971). A generalized negative binomial
+distribution. \emph{SIAM Journal on Applied Mathematics}, 21(4), 501-513.
+\doi{10.1137/0121056}
 }
+\seealso{
+\code{\link[=dzilkd]{dzilkd()}} for the zero-inflated form; \code{\link[=dpois]{dpois()}} and \code{\link[=dnbinom]{dnbinom()}}
+for special cases.
+
+Other discrete distribution families:
+\code{\link{qbd2}},
+\code{\link{qpd2}},
+\code{\link{zilkd}}
+}
+\concept{discrete distribution families}

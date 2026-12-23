@@ -1,35 +1,319 @@
-#' Quasi-Polya II (QPD-II) and Quasi-Binomial II (QBD-II) Distributions
+#' The Quasi-Polya Distribution of Type II
 #'
-#' Density, distribution function, quantile function, and random generation for
-#' the Quasi-Polya II (`qpd2`) and Quasi-Binomial II (`qbd2`) discrete
-#' distributions on \eqn{\{0, 1, \dots, n\}}, parameterized with exact
-#' orthogonal mean \eqn{E[Y] = n p} independent of dispersion parameters
-#' \eqn{(s, r)} (Consul and Famoye, 2006, Chapter 4).
+#' Density, distribution function, quantile function and random generation for
+#' the quasi-Polya distribution of type II (QPD-II) on
+#' \eqn{\{0, 1, \ldots, n\}}{0, 1, ..., n}, with `size` \eqn{= n}{= n}, mean
+#' proportion `prob` and dispersion parameters `s` and `r`.
 #'
-#' @param x,q Vector of quantiles.
-#' @param p Vector of probabilities.
-#' @param n Number of observations to generate. If `length(n) > 1`, the length
-#'   is taken to be the number required.
-#' @param size Vector of trial counts (positive integers).
-#' @param prob Vector of mean success probabilities in `(0, 1)`.
-#' @param s Vector of Lagrangian/Abel dispersion parameters (`s > 0` for
-#'   overdispersion, `s < 0` for underdispersion, `s = 0` for Binomial/Beta-Binomial).
-#' @param r Vector of Polya/urn dispersion parameters (r = 0 gives QBD-II;
-#'   s = 0, r > 0 gives Beta-Binomial).
-#' @param log,log.p Logical; if `TRUE`, probabilities `p` are given as `log(p)`.
+#' @details
+#' ## Probability mass function
+#' With \eqn{n}{n} = `size`, \eqn{p}{p} = `prob`, \eqn{q = 1 - p}{q = 1 - p}
+#' and \eqn{y = 0, 1, \ldots, n}{y = 0, 1, ..., n},
+#' \deqn{P(Y = y) = {n \choose y} p^{I(y \ge 1)} q^{I(y \le n - 1)}
+#'   \frac{\prod_{j=1}^{y-1} (p + y s + j r)
+#'         \prod_{j=1}^{n-y-1} \{q + (n - y) s + j r\}}
+#'        {\prod_{j=1}^{n-1} (1 + n s + j r)},}{P(Y = y) = choose(n, y) p^I(y >= 1) q^I(y <= n-1) *
+#'   prod_{j=1}^{y-1} (p + y s + j r) *
+#'   prod_{j=1}^{n-y-1} (q + (n - y) s + j r) /
+#'   prod_{j=1}^{n-1} (1 + n s + j r),}
+#' where empty products equal 1. This is the form (4.91) of Consul and Famoye
+#' (2006, p. 87), which derives from the urn model of Consul and Mittal (1975),
+#' with the factors common to numerator and denominator canceled. In terms of
+#' the parameters \eqn{(a, b, \theta, c)}{(a, b, theta, c)} of their Eq. 4.88,
+#' \eqn{p = a/(a + b)}{p = a/(a + b)}, \eqn{s = \theta/(a + b)}{s = theta/(a + b)}
+#' and \eqn{r = c/(a + b)}{r = c/(a + b)}.
+#'
+#' ## Parameter space
+#' The parameters satisfy \eqn{n \ge 1}{n >= 1} and \eqn{0 < p < 1}{0 < p < 1}.
+#' For \eqn{n = 1}{n = 1} the distribution is Bernoulli for any
+#' \eqn{(s, r)}{(s, r)}. For \eqn{n \ge 2}{n >= 2}, a sufficient condition for
+#' all factors above to be positive, and hence for a probability mass function,
+#' is, with \eqn{m = \min(p, q)}{m = min(p, q)},
+#' \deqn{1 + n s + r > 0, \quad 1 + n s + (n - 1) r > 0,}{1 + n s + r > 0,  1 + n s + (n - 1) r > 0,}
+#' and, unless \eqn{s \ge 0}{s >= 0} and \eqn{r \ge 0}{r >= 0},
+#' \deqn{m + n s + r > 0, \quad m + n s + (n - 1) r > 0, \quad
+#'   m + 2 s + r > 0.}{m + n s + r > 0,  m + n s + (n - 1) r > 0,  m + 2 s + r > 0.}
+#' The functions accept the parameters that satisfy these conditions and return
+#' `NaN` for all others.
+#'
+#' ## Moments
+#' The mean is \eqn{E(Y) = n p}{E(Y) = n p} for all admissible
+#' \eqn{(s, r)}{(s, r)} (Consul and Famoye, 2006, p. 88, Eq. 4.95), and the
+#' variance is
+#' \deqn{\mathrm{Var}(Y) = n p q \left\{ n - (n - 1) \sum_{k=0}^{n-2}
+#'   \frac{(n - 2)_{(k)} (s + r)^k}
+#'        {\prod_{l=1}^{k+1} \{1 + n s + (n - l) r\}} \right\}}{Var(Y) = n p q (n - (n - 1) sum_{k=0}^{n-2}
+#'   (n-2)_(k) (s + r)^k / prod_{l=1}^{k+1} (1 + n s + (n - l) r))}
+#' for \eqn{n \ge 2}{n >= 2}, where
+#' \eqn{(n - 2)_{(k)} = (n - 2)(n - 3) \cdots (n - k - 1)}{(n-2)_(k) = (n-2)(n-3)...(n-k-1)}
+#' (Consul and Famoye, 2006, p. 88, Eq. 4.96, with
+#' \eqn{(n - 2)_{(k)}}{(n-2)_(k)} in place of the printed
+#' \eqn{(n - 1)_{(k)}}{(n-1)_(k)}; the printed upper limit \eqn{n - 1}{n - 1}
+#' of the sum then only adds a zero term).
+#'
+#' ## Special cases and symmetry
+#' \itemize{
+#'   \item \eqn{s = r = 0}{s = r = 0}: binomial \eqn{(n, p)}{(n, p)}.
+#'   \item \eqn{r = 0}{r = 0}: quasi-binomial distribution of type II, see
+#'     [dqbd2()].
+#'   \item \eqn{s = 0}{s = 0}, \eqn{r > 0}{r > 0}: beta-binomial with shape
+#'     parameters \eqn{p/r}{p/r} and \eqn{q/r}{q/r}. Admissible negative values
+#'     of \eqn{r}{r} give the extended beta-binomial of Prentice (1986).
+#' }
+#' The mass function satisfies exactly
+#' \deqn{P(y \mid p, s, r) = P(y \mid p, s + r, -r),}{P(y | p, s, r) = P(y | p, s + r, -r),}
+#' so that \eqn{(s, r)}{(s, r)} and \eqn{(s + r, -r)}{(s + r, -r)} describe the
+#' same distribution. In estimation, one representation can be selected by
+#' restricting the sign of \eqn{r}{r}.
+#'
+#' @section Numerical evaluation:
+#' Probabilities are computed on the log scale. `pqpd2` adds, with the
+#' log-sum-exp operation, the probabilities of the requested tail, so that an
+#' upper tail is not obtained as `1 - F(q)`. `qqpd2` returns the smallest
+#' integer \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a relative
+#' tolerance of 64 machine epsilons. `pqpd2` rounds `q` down without
+#' tolerance, so that a value just below an integer, such as `2.9999999999`, is
+#' treated as the integer below. A non-integer `size` is truncated to an
+#' integer without a warning (2.7 is used as 2). Both functions add at most `size + 1`
+#' probabilities per value.
+#'
+#' @section Random generation:
+#' `rqpd2` uses uniform numbers from the R random number generator, so results
+#' are reproducible with [base::set.seed()] and do not depend on `n.threads`.
+#' `method = "inversion"` searches the cumulative probabilities (Consul and
+#' Famoye, 2006, pp. 317-318) with one uniform number per draw.
+#' `method = "alias"` builds the table of Walker (1977) once and uses two
+#' uniform numbers per draw; it requires scalar `size`, `prob`, `s` and `r`,
+#' and inversion is used otherwise. `method = "auto"` selects the alias method
+#' for scalar parameters and `n >= 100`, and inversion otherwise, so the two
+#' cases give different random streams.
+#'
+#' @param x,q Numeric vector of quantiles. The density gives probability zero,
+#'   with a warning, to non-integer `x`; the distribution function rounds `q`
+#'   down.
+#' @param p Numeric vector of probabilities.
+#' @param n Number of observations. If `length(n) > 1`, the length is taken to
+#'   be the number required.
+#' @param size Vector of positive integers, the numbers of trials; converted
+#'   with [as.integer][base::as.integer].
+#' @param prob Numeric vector of mean proportions in \eqn{(0, 1)}{(0, 1)}.
+#' @param s Numeric vector of dispersion parameters associated with the
+#'   quasi-binomial (Abel) component; 0 removes it.
+#' @param r Numeric vector of dispersion parameters associated with the urn
+#'   (Polya) component; 0 gives the QBD-II.
+#' @param log,log.p Logical; if `TRUE`, probabilities are given as logarithms.
 #' @param lower.tail Logical; if `TRUE` (default), probabilities are
-#'   \eqn{P[X \le x]}, otherwise \eqn{P[X > x]}.
-#' @param method Random generation algorithm: `"auto"` (default), `"inversion"`,
-#'   or `"alias"` (Walker's alias table for scalar parameters).
-#' @param n.threads Number of OpenMP threads (default `1L`).
+#'   \eqn{P(Y \le q)}{P(Y <= q)}, otherwise \eqn{P(Y > q)}{P(Y > q)}.
+#' @param method Sampling algorithm: `"auto"` (default), `"inversion"` or
+#'   `"alias"`.
+#' @param n.threads Single integer, the number of OpenMP threads. Threads are
+#'   used only for long inputs and when OpenMP is available.
 #'
-#' @return A numeric vector (`d*`, `p*`, `q*`) or integer vector (`r*`).
+#' @return
+#' `dqpd2`, `pqpd2` and `qqpd2` return a numeric vector whose length is the
+#' largest of the lengths of the first argument, `size`, `prob`, `s` and `r`,
+#' which are recycled to it; it has length zero if any of them has length zero.
+#' `dqpd2` gives the (log) mass, `pqpd2` the (log) cumulative or upper tail
+#' probability, and `qqpd2` the quantile, between 0 and `size`. `rqpd2` returns
+#' an integer vector of length `n`, with the parameters recycled to length `n`;
+#' a parameter of length zero gives `NA` with a warning, and a negative or
+#' missing `n` is an error.
+#'
+#' An `NA` or `NaN` argument gives `NA`. Parameters outside the space described
+#' in Details, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give `NaN` with
+#' a warning (`NA` for `rqpd2`).
 #'
 #' @references
-#' Consul, P. C., & Famoye, F. (2006). *Lagrangian Probability Distributions*.
-#' Birkhauser Boston. ISBN 978-0-8176-4365-2.
+#' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
+#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#'
+#' Consul, P. C. and Mittal, S. P. (1975). A new urn model with predetermined
+#' strategy. *Biometrische Zeitschrift*, 17(2), 67-75.
+#' \doi{10.1002/bimj.19750170202}
+#'
+#' Prentice, R. L. (1986). Binary regression using an extended beta-binomial
+#' distribution, with discussion of correlation induced by covariate
+#' measurement errors. *Journal of the American Statistical Association*,
+#' 81(394), 321-327. \doi{10.1080/01621459.1986.10478275}
+#'
+#' Walker, A. J. (1977). An efficient method for generating discrete random
+#' variables with general distributions. *ACM Transactions on Mathematical
+#' Software*, 3(3), 253-256. \doi{10.1145/355744.355749}
+#'
+#' @seealso [dqbd2()] for the case \code{r = 0}; [dbinom()].
+#' @family discrete distribution families
+#'
+#' @examples
+#' y <- 0:10
+#' f <- dqpd2(y, size = 10, prob = 0.3, s = 0.05, r = 0.02)
+#' m <- sum(y * f)
+#' c(total = sum(f), mean = m, variance = sum((y - m)^2 * f))
+#'
+#' # Variance formula
+#' n <- 10; p <- 0.3; s <- 0.05; r <- 0.02
+#' k <- 0:(n - 2)
+#' term <- sapply(k, function(k) {
+#'   l <- seq_len(k + 1)
+#'   prod(n - 2 - seq_len(k) + 1) * (s + r)^k / prod(1 + n * s + (n - l) * r)
+#' })
+#' n * p * (1 - p) * (n - (n - 1) * sum(term))
+#'
+#' # Binomial and beta-binomial special cases
+#' all.equal(dqpd2(y, 10, 0.3), dbinom(y, 10, 0.3))
+#' bb <- choose(10, y) * beta(y + 0.3 / 0.2, 10 - y + 0.7 / 0.2) /
+#'   beta(0.3 / 0.2, 0.7 / 0.2)
+#' all.equal(dqpd2(y, 10, 0.3, r = 0.2), bb)
+#'
+#' # (s, r) and (s + r, -r) give the same distribution
+#' all.equal(dqpd2(y, 10, 0.3, s = 0.05, r = 0.02),
+#'           dqpd2(y, 10, 0.3, s = 0.07, r = -0.02))
+#'
+#' pqpd2(3, 10, 0.3, s = 0.05, r = 0.02)
+#' qqpd2(c(0.1, 0.5, 0.9), 10, 0.3, s = 0.05, r = 0.02)
+#'
+#' set.seed(1)
+#' x <- rqpd2(1000, 10, 0.3, s = 0.05, r = 0.02)
+#' c(mean = mean(x), variance = var(x))
+#'
+#' plot(y, f, type = "h", xlab = "y", ylab = "probability")
+#' points(y, dbinom(y, 10, 0.3), pch = 16)
+#'
+#' # Common prob, s >= 0 and r >= 0 fitted to snail deaths out of 20,
+#' # ignoring the covariates
+#' if (requireNamespace("MASS", quietly = TRUE)) {
+#'   y <- MASS::snails$Deaths
+#'   size <- MASS::snails$N
+#'   par_qp <- function(th) {
+#'     c(prob = plogis(th[1]), s = exp(th[2]), r = exp(th[3]))
+#'   }
+#'   nll <- function(th) {
+#'     p <- par_qp(th)
+#'     -sum(dqpd2(y, size, p[["prob"]], p[["s"]], p[["r"]], log = TRUE))
+#'   }
+#'   fit <- optim(c(-2, -4, -4), nll, control = list(maxit = 2000))
+#'   # s is estimated at its boundary 0 (beta-binomial)
+#'   print(par_qp(fit$par))
+#'   print(c(qpd2 = -fit$value,
+#'           binomial = sum(dbinom(y, size, mean(y / size), log = TRUE))))
+#' }
 #'
 #' @name qpd2
+NULL
+
+#' The Quasi-Binomial Distribution of Type II
+#'
+#' Density, distribution function, quantile function and random generation for
+#' the quasi-binomial distribution of type II (QBD-II) on
+#' \eqn{\{0, 1, \ldots, n\}}{0, 1, ..., n}, with `size` \eqn{= n}{= n}, mean
+#' proportion `prob` and dispersion parameter `s`. These functions call those
+#' of [dqpd2()] with \code{r = 0}.
+#'
+#' @details
+#' With \eqn{n}{n} = `size`, \eqn{p}{p} = `prob`, \eqn{q = 1 - p}{q = 1 - p}
+#' and \eqn{y = 0, 1, \ldots, n}{y = 0, 1, ..., n},
+#' \deqn{P(Y = y) = {n \choose y} p^{I(y \ge 1)} q^{I(y \le n - 1)}
+#'   \frac{(p + y s)^{(y - 1)_+} \{q + (n - y) s\}^{(n - y - 1)_+}}
+#'        {(1 + n s)^{n - 1}},}{P(Y = y) = choose(n, y) p^I(y >= 1) q^I(y <= n-1) *
+#'   (p + y s)^max(y-1, 0) * (q + (n - y) s)^max(n-y-1, 0) / (1 + n s)^(n-1),}
+#' where \eqn{(k)_+ = \max(k, 0)}{(k)_+ = max(k, 0)}. It is the distribution of
+#' Consul and Famoye (2006, p. 82, Eq. 4.72) with
+#' \eqn{p = a/(a + b)}{p = a/(a + b)} and
+#' \eqn{s = \theta/(a + b)}{s = theta/(a + b)}.
+#'
+#' ## Parameter space
+#' For \eqn{n \ge 2}{n >= 2} the functions require
+#' \eqn{s > -\min(p, q)/n}{s > -min(p, q)/n}, which is sufficient for a
+#' probability mass function, and return `NaN` otherwise. For
+#' \eqn{n = 1}{n = 1} any finite `s` gives the Bernoulli distribution.
+#'
+#' ## Moments
+#' The mean is \eqn{E(Y) = n p}{E(Y) = n p} for all admissible \eqn{s}{s}
+#' (Consul and Famoye, 2006, p. 83, Eq. 4.78) and, for
+#' \eqn{n \ge 2}{n >= 2},
+#' \deqn{\mathrm{Var}(Y) = n p q \left\{ n - (n - 1) \sum_{k=0}^{n-2}
+#'   \frac{(n - 2)_{(k)} s^k}{(1 + n s)^{k+1}} \right\}}{Var(Y) = n p q (n - (n - 1) sum_{k=0}^{n-2} (n-2)_(k) s^k / (1 + n s)^(k+1))}
+#' (p. 84, Eq. 4.81), with
+#' \eqn{(n - 2)_{(k)}}{(n-2)_(k)} the falling factorial. The variance is larger
+#' than the binomial variance for \eqn{s > 0}{s > 0} and smaller for
+#' admissible \eqn{s < 0}{s < 0}.
+#'
+#' ## Limits
+#' \eqn{s = 0}{s = 0} gives the binomial distribution. If
+#' \eqn{n \to \infty}{n -> Inf} with \eqn{n p = \theta}{n p = theta} and
+#' \eqn{n s = \lambda \ge 0}{n s = lambda >= 0} fixed, the QBD-II tends to the
+#' generalized Poisson distribution (Consul and Famoye, 2006, p. 85), which is
+#' `dlkd(y, mu = theta, phi = (1 + lambda)^2)`.
+#'
+#' Numerical evaluation and random generation are as described in [dqpd2()].
+#'
+#' @inheritParams qpd2
+#' @param s Numeric vector of dispersion parameters; positive values give
+#'   overdispersion, negative values underdispersion and 0 the binomial.
+#'
+#' @return
+#' `dqbd2`, `pqbd2` and `qqbd2` return a numeric vector whose length is the
+#' largest of the lengths of the first argument, `size`, `prob` and `s`, which
+#' are recycled to it; it has length zero if any of them has length zero.
+#' `dqbd2` gives the (log) mass, `pqbd2` the (log) cumulative or upper tail
+#' probability, and `qqbd2` the quantile, between 0 and `size`. `rqbd2` returns
+#' an integer vector of length `n`, with the parameters recycled to length `n`;
+#' a parameter of length zero gives `NA` with a warning, and a negative or
+#' missing `n` is an error.
+#'
+#' An `NA` or `NaN` argument gives `NA`. Parameters outside the space described
+#' in Details, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give `NaN` with
+#' a warning (`NA` for `rqbd2`).
+#'
+#' @references
+#' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
+#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#'
+#' @seealso [dqpd2()] for the two-parameter dispersion family; [dbinom()].
+#' @family discrete distribution families
+#'
+#' @examples
+#' y <- 0:10
+#' f <- dqbd2(y, size = 10, prob = 0.3, s = 0.05)
+#' m <- sum(y * f)
+#' c(total = sum(f), mean = m, variance = sum((y - m)^2 * f))
+#'
+#' # s = 0 is the binomial; s < 0 reduces the variance
+#' all.equal(dqbd2(y, 10, 0.3), dbinom(y, 10, 0.3))
+#' f <- dqbd2(y, 10, 0.3, s = -0.02)
+#' sum((y - 3)^2 * f) < 10 * 0.3 * 0.7
+#'
+#' # Generalized Poisson limit
+#' round(cbind(qbd2 = dqbd2(0:5, 1e6, 2e-6, 0.5e-6),
+#'             gp = dlkd(0:5, mu = 2, phi = 1.5^2)), 4)
+#'
+#' pqbd2(3, 10, 0.3, s = 0.05)
+#' qqbd2(c(0.1, 0.5, 0.9), 10, 0.3, s = 0.05)
+#'
+#' set.seed(1)
+#' x <- rqbd2(1000, 10, 0.3, s = 0.05)
+#' c(mean = mean(x), variance = var(x))
+#'
+#' plot(y, dqbd2(y, 10, 0.3, s = 0.05), type = "h",
+#'      xlab = "y", ylab = "probability")
+#'
+#' # Common prob and s fitted to the number of cancer cases among the
+#' # subjects of each group, ignoring the covariates
+#' size <- with(datasets::esoph, ncases + ncontrols)
+#' cases <- datasets::esoph$ncases
+#' par_qb <- function(th) {
+#'   prob <- plogis(th[1])
+#'   c(prob = prob, s = exp(th[2]) - min(prob, 1 - prob) / max(size))
+#' }
+#' nll <- function(th) {
+#'   p <- par_qb(th)
+#'   -sum(dqbd2(cases, size, p[["prob"]], p[["s"]], log = TRUE))
+#' }
+#' fit <- optim(c(-1, -4), nll, method = "BFGS")
+#' par_qb(fit$par)
+#' c(qbd2 = -fit$value,
+#'   binomial = sum(dbinom(cases, size, sum(cases) / sum(size), log = TRUE)))
+#'
+#' @name qbd2
 NULL
 
 .recycle_qpd2 <- function(a, size, prob, s, r) {
@@ -94,27 +378,27 @@ rqpd2 <- function(n, size, prob, s = 0, r = 0,
             method_code = mcode, n_threads = as.integer(n.threads))
 }
 
-#' @rdname qpd2
+#' @rdname qbd2
 #' @export
 dqbd2 <- function(x, size, prob, s = 0, log = FALSE, n.threads = 1L) {
   dqpd2(x, size = size, prob = prob, s = s, r = 0, log = log, n.threads = n.threads)
 }
 
-#' @rdname qpd2
+#' @rdname qbd2
 #' @export
 pqbd2 <- function(q, size, prob, s = 0, lower.tail = TRUE, log.p = FALSE, n.threads = 1L) {
   pqpd2(q, size = size, prob = prob, s = s, r = 0,
         lower.tail = lower.tail, log.p = log.p, n.threads = n.threads)
 }
 
-#' @rdname qpd2
+#' @rdname qbd2
 #' @export
 qqbd2 <- function(p, size, prob, s = 0, lower.tail = TRUE, log.p = FALSE, n.threads = 1L) {
   qqpd2(p, size = size, prob = prob, s = s, r = 0,
         lower.tail = lower.tail, log.p = log.p, n.threads = n.threads)
 }
 
-#' @rdname qpd2
+#' @rdname qbd2
 #' @export
 rqbd2 <- function(n, size, prob, s = 0,
                   method = c("auto", "inversion", "alias"), n.threads = 1L) {
