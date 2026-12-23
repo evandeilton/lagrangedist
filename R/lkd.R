@@ -19,7 +19,7 @@
 #' and \eqn{\psi(0) = -1}{psi(0) = -1}. The functions use
 #' \deqn{w = \sqrt{(1 - \beta)/\phi}, \quad a = \mu w, \quad
 #'   b = 1 - \beta - w,}{w = sqrt((1 - beta)/phi), a = mu w, b = 1 - beta - w,}
-#' with \eqn{\mu > 0}{mu > 0}, \eqn{\phi > 0}{phi > 0} and
+#' with \eqn{\mu \ge 0}{mu >= 0}, \eqn{\phi > 0}{phi > 0} and
 #' \eqn{\beta < 1}{beta < 1}.
 #'
 #' ## Domain on all non-negative integers
@@ -52,6 +52,12 @@
 #'   \item \eqn{\mu = n\theta}{mu = n theta}, \eqn{\phi = 1 - \theta}{phi = 1 - theta},
 #'     \eqn{\beta = \theta}{beta = theta} with integer \eqn{n}{n}: the binomial
 #'     \eqn{(n, \theta)}{(n, theta)} distribution, whose support is finite.
+#'   \item \eqn{\mu = 0}{mu = 0} or \eqn{\phi = \infty}{phi = Inf}: a point mass at
+#'     zero. In both cases \eqn{a = \mu w \to 0}{a = mu w -> 0}, so that
+#'     \eqn{P(0) = \exp\{a \psi(\beta)\} \to 1}{P(0) = exp(a psi(beta)) -> 1}. For
+#'     \eqn{\phi \to \infty}{phi -> Inf} with \eqn{\mu}{mu} fixed,
+#'     \eqn{P(Y > 0)}{P(Y > 0)} decreases as \eqn{\phi^{-1/2}}{phi^(-1/2)}, and the
+#'     mean of the limit is 0, not \eqn{\mu}{mu}.
 #' }
 #'
 #' ## Two representations of the shape parameter
@@ -95,23 +101,36 @@
 #' product formula where all its factors are positive and 0 elsewhere. These
 #' values are in general **not** a normalized probability mass function, and
 #' the results of `plkd`, `qlkd` and `rlkd` do not then describe a probability
-#' distribution. Use `truncate = TRUE` in this region.
+#' distribution. Each function gives one warning per call in this case. Use
+#' `truncate = TRUE` in this region.
 #'
 #' @section Numerical evaluation:
-#' Probabilities are computed on the log scale. The product in the mass
-#' function is evaluated through log-gamma functions, an Euler-Maclaurin
-#' expansion or direct summation, depending on its length and sign pattern, and
-#' \eqn{\psi(\beta)}{psi(beta)} through its Taylor series near
-#' \eqn{\beta = 0}{beta = 0}. `plkd` adds probabilities with the
-#' log-sum-exp operation and stops when a bound on the remaining tail is
-#' negligible; for `lower.tail = FALSE` and `floor(q) >= mu` the upper tail is summed
-#' directly, without forming `1 - F(q)`. `qlkd` returns the smallest integer
-#' \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a relative tolerance of
-#' 64 machine epsilons. `plkd` rounds `q` down without tolerance, so that a
-#' value just below an integer, such as `2.9999999999`, is treated as the
-#' integer below. Counts are handled as integers: when a result depends
-#' on counts above `.Machine$integer.max`, or needs a sum too long to
-#' evaluate, it is `NaN` (`NA` for `rlkd`) with a warning.
+#' Probabilities are computed on the log scale. The product in the mass function
+#' is evaluated through log-gamma functions, an Euler-Maclaurin expansion or
+#' direct summation, depending on its length and sign pattern, and
+#' \eqn{\psi(\beta)}{psi(beta)} through its Taylor series near \eqn{\beta =
+#' 0}{beta = 0}. `plkd` adds probabilities scaled by the largest one, with
+#' compensated summation, and stops when a bound on the remaining tail is
+#' negligible. A small upper tail is summed directly, or obtained as \eqn{\{1 -
+#' P(0)\} - \sum_{k=1}^{q} P(k)}{(1 - P(0)) - sum_{k=1}^q P(k)} when that
+#' subtraction is accurate, and the logarithm of a probability near 1 is
+#' computed from the opposite tail. Relative accuracy is then that of the mass
+#' function, whose logarithm has an error of a few units in the last place of
+#' its largest term. It is lower for a logarithm near 0 when \eqn{\phi}{phi} is
+#' of the order of 1000 or more and the upper sum would need more than about 1e5
+#' terms. A lower-tail logarithm close to zero is computed from the upper tail,
+#' which takes more terms, and more time, for a heavy tail. `qlkd` returns the
+#' smallest integer \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a
+#' relative tolerance of 64 machine epsilons, where \eqn{F}{F} is evaluated by
+#' `plkd` with the same `lower.tail` and `log.p`; it therefore inverts `plkd` at
+#' every `q` where the computed probability differs from that at `q - 1` by more
+#' than rounding error. For `mu >= 1000` and a lower-tail `p` above 0.99 that
+#' `plkd` does not attain, the upper tail, which is more accurate there,
+#' determines the quantile. As in base R, `plkd` uses `floor(q + 1e-7)`, so that
+#' a value just below an integer, such as `2.9999999999`, is treated as that
+#' integer. Counts are handled as integers: when a result depends on counts
+#' above `.Machine$integer.max`, or needs a sum too long to evaluate, it is
+#' `NaN` (`NA` for `rlkd`) with a warning.
 #'
 #' @section Random generation:
 #' `rlkd` draws one 64-bit seed from the R random number generator and gives
@@ -124,11 +143,11 @@
 #'     (Consul and Famoye, 2006, pp. 317-318).
 #'   \item `"branching"`: total progeny of a Galton-Watson branching process
 #'     with Poisson (\eqn{\beta = 0}{beta = 0}) or negative binomial
-#'     generations (Consul and Famoye, 2006, Chapter 16). It applies only to
-#'     \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)} without
-#'     truncation: it ignores `truncate` and `t.cap`, and for smaller
-#'     \eqn{\phi}{phi} it samples from a different distribution,
-#'     without a warning.
+#'     generations (Consul and Famoye, 2006, Chapter 16). The total progeny has
+#'     the requested distribution only for
+#'     \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)} without a
+#'     truncation point `t.cap`; observations with other parameters are drawn by
+#'     inversion.
 #'   \item `"auto"`: branching when
 #'     \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)}, no `t.cap`
 #'     truncation is requested, and either `mu > 25` or the non-negative
@@ -137,20 +156,20 @@
 #'
 #' @param x,q Numeric vector of quantiles. `dlkd` and `dzilkd` give probability
 #'   zero, with a warning, to non-integer `x`; `plkd` and `pzilkd` round `q`
-#'   down.
+#'   down, as `floor(q + 1e-7)`.
 #' @param p Numeric vector of probabilities.
 #' @param n Number of observations. If `length(n) > 1`, the length is taken to
 #'   be the number required.
-#' @param mu Numeric vector of positive mean parameters.
+#' @param mu Numeric vector of non-negative mean parameters.
 #' @param phi Numeric vector of positive dispersion indices,
-#'   \eqn{\mathrm{Var}(Y)/\mu}{Var(Y)/mu} on the non-truncated domain.
-#'   Ignored if `b` is given.
+#'   \eqn{\mathrm{Var}(Y)/\mu}{Var(Y)/mu} on the non-truncated domain; `Inf` is
+#'   allowed. Ignored if `b` is given.
 #' @param beta Numeric vector of shape parameters, `beta < 1`.
 #' @param b Optional numeric vector of Lagrangian parameters with
 #'   `b + beta < 1`, used instead of `phi`. It is convenient when the model is
 #'   stated in the Lagrangian parameters; for example, `b = 0` with
-#'   `0 < beta < 1` gives the NB1 distribution. If `b` is given, the lengths of
-#'   `b` and `beta` must be equal or one a multiple of the other.
+#'   `0 < beta < 1` gives the NB1 distribution. It is recycled
+#'   like the other parameters.
 #' @param log,log.p Logical; if `TRUE`, probabilities are given as logarithms.
 #' @param lower.tail Logical; if `TRUE` (default), probabilities are
 #'   \eqn{P(Y \le q)}{P(Y <= q)}, otherwise \eqn{P(Y > q)}{P(Y > q)}.
@@ -170,16 +189,15 @@
 #' any of them has length zero. `dlkd` gives the (log) mass, `plkd` the (log)
 #' cumulative or upper tail probability, and `qlkd` the quantile, which for
 #' probability one with `lower.tail = TRUE` (zero with `lower.tail = FALSE`)
-#' is `Inf`, or the truncation point when the distribution is truncated. `rlkd` returns an integer vector of length `n`, with the
-#' parameters recycled to length `n`; a parameter of length zero gives `NA`
+#' is `Inf`, the truncation point when the distribution is truncated, or 0 for
+#' a point mass at zero. `rlkd` returns an integer vector of length `n`, with
+#' the parameters recycled to length `n`; a parameter of length zero gives `NA`
 #' with a warning, and a negative or missing `n` is an error.
 #'
-#' An `NA` or `NaN` argument gives `NA`. Invalid parameters (`mu <= 0`,
-#' `phi <= 0`, `beta >= 1`) and probabilities outside \eqn{[0, 1]}{[0, 1]} give
-#' `NaN` with a warning (`NA` for `rlkd`). Infinite `mu` or `phi` and
-#' `beta = -Inf` are not valid values but are not always rejected: the result
-#' is `NaN`, `NA` or a degenerate value. If `b` is given, `beta >= 1` or
-#' `b + beta >= 1` gives `NA`.
+#' An `NA` or `NaN` argument gives `NA`. Invalid parameters (`mu < 0`,
+#' `mu = Inf`, `phi <= 0`, `beta >= 1`, `beta = -Inf`, or `b + beta >= 1` if `b`
+#' is given) and probabilities outside \eqn{[0, 1]}{[0, 1]} give `NaN` with a
+#' warning (`NA` for `rlkd`).
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
@@ -233,7 +251,7 @@
 #' }
 #' rbind(moments(3, 0.6), moments(0.3, 0.4))
 #'
-#' # Without truncation the values need not sum to one
+#' # Without truncation the values need not sum to one, and a warning is given
 #' sum(dlkd(0:100, mu = 0.3, phi = 0.4))
 #'
 #' # Random generation
@@ -282,7 +300,8 @@ NULL
 #' \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)},
 #' \deqn{E(Y) = (1 - \pi)\mu, \qquad
 #'   \mathrm{Var}(Y) = (1 - \pi)\mu(\phi + \pi\mu).}{E(Y) = (1 - pi) mu,   Var(Y) = (1 - pi) mu (phi + pi mu).}
-#' The value `pi = 0` gives the LKD and `pi = 1` a point mass at zero. With
+#' The value `pi = 0` gives the LKD and `pi = 1` a point mass at zero, as do
+#' `mu = 0` and `phi = Inf`. With
 #' `truncate = TRUE` the LKD component is truncated and normalized before
 #' mixing, and the moments above do not hold in general.
 #'
@@ -306,13 +325,10 @@ NULL
 #' recycled to length `n`; a parameter of length zero gives `NA` with a
 #' warning, and a negative or missing `n` is an error.
 #'
-#' An `NA` or `NaN` argument gives `NA`. Invalid parameters (`mu <= 0`,
-#' `phi <= 0`, `beta >= 1`, `pi` outside \eqn{[0, 1]}{[0, 1]}) and
-#' probabilities outside \eqn{[0, 1]}{[0, 1]} give `NaN` with a warning (`NA`
-#' for `rzilkd`). Infinite `mu` or `phi` and `beta = -Inf` are not valid
-#' values but are not always rejected: the result is `NaN`, `NA` or a
-#' degenerate value. If `b` is given, `beta >= 1` or `b + beta >= 1` gives
-#' `NA`.
+#' An `NA` or `NaN` argument gives `NA`. Invalid parameters (`mu < 0`,
+#' `mu = Inf`, `phi <= 0`, `beta >= 1`, `beta = -Inf`, `pi` outside
+#' \eqn{[0, 1]}{[0, 1]}, or `b + beta >= 1` if `b` is given) and probabilities
+#' outside \eqn{[0, 1]}{[0, 1]} give `NaN` with a warning (`NA` for `rzilkd`).
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
@@ -368,59 +384,91 @@ NULL
 #' @name zilkd
 NULL
 
-.resolve_phi_lkd <- function(phi, beta, b) {
-  if (!is.null(b)) {
-    denom <- 1 - b - beta
-    phi_out <- ifelse(denom > 0 & beta < 1, (1 - beta) / (denom^2), NaN)
-    return(phi_out)
-  }
+# phi from b, elementwise; pairs outside b + beta < 1, beta < 1 map to -1, an invalid dispersion
+# for which the compiled code returns NaN with a warning
+.phi_from_b <- function(b, beta) {
+  denom <- 1 - b - beta
+  phi <- (1 - beta) / denom^2
+  ok <- b + beta < 1 & denom > 0 & beta < 1 & is.finite(denom)
+  phi[!is.na(b) & !is.na(beta) & !(ok %in% TRUE)] <- -1
   phi
 }
 
-.recycle_lkd <- function(a, mu, phi, beta, b = NULL) {
-  phi_eff <- .resolve_phi_lkd(phi, beta, b)
-  lens <- c(length(a), length(mu), length(phi_eff), length(beta))
-  if (any(lens == 0L)) {
-    return(list(m = 0L, a = numeric(0), mu = numeric(0),
-                phi = numeric(0), beta = numeric(0)))
+# Common length m of all arguments (0 if any has length 0), or `n` for random generation.
+# Recycling precedes the conversion of b, so that b and beta are paired by position.
+.recycle_lkd <- function(a, mu, phi, beta, b = NULL, pi = NULL, truncate = FALSE, n = NULL) {
+  # Equal lengths, all inside the untruncated domain: nothing to recycle, convert or check
+  k <- length(mu)
+  if (is.null(b) && k > 0L && length(phi) == k && length(beta) == k &&
+      (is.null(pi) || length(pi) == k) &&
+      (if (is.null(n)) length(a) == k else k == 1L || k == n) &&
+      is.double(phi) && is.double(beta) &&
+      isTRUE(all((phi > 1.001 / (1 - beta) & phi > 1.001 * (1 - beta)) | (phi == 1 & beta == 0)))) {
+    return(list(m = if (is.null(n)) k else n, a = as.double(a), mu = as.double(mu),
+                phi = as.double(phi), beta = as.double(beta), pi = as.double(pi)))
   }
-  m <- max(lens)
-  list(
-    m = m,
-    a = rep_len(as.double(a), m),
-    mu = rep_len(as.double(mu), m),
-    phi = rep_len(as.double(phi_eff), m),
-    beta = rep_len(as.double(beta), m)
-  )
+  mu <- as.double(mu)
+  beta <- as.double(beta)
+  phi <- as.double(if (is.null(b)) phi else b)
+  a <- as.double(a)
+  zi <- !is.null(pi)
+  pi <- as.double(pi)
+  lens <- c(length(mu), length(phi), length(beta))
+  scalar <- all(lens == 1L)
+  if (is.null(n)) lens <- c(lens, length(a))
+  if (zi) lens <- c(lens, length(pi))
+  if (min(lens) == 0L) return(list(m = 0L))
+  m <- if (is.null(n)) max(lens) else n
+  if (!is.null(b)) {
+    if (!scalar) {
+      phi <- rep_len(phi, m)
+      beta <- rep_len(beta, m)
+    }
+    phi <- .phi_from_b(phi, beta)
+  }
+  if (!isTRUE(truncate)) .check_lkd_domain(m, a, mu, phi, beta, pi)
+  if (min(lens) < m) {
+    if (is.null(n)) a <- rep_len(a, m)
+    mu <- rep_len(mu, m)
+    phi <- rep_len(phi, m)
+    beta <- rep_len(beta, m)
+    if (zi) pi <- rep_len(pi, m)
+  }
+  list(m = m, a = a, mu = mu, phi = phi, beta = beta, pi = pi)
 }
 
-.recycle_zilkd <- function(a, mu, phi, beta, pi, b = NULL) {
-  phi_eff <- .resolve_phi_lkd(phi, beta, b)
-  lens <- c(length(a), length(mu), length(phi_eff), length(beta), length(pi))
-  if (any(lens == 0L)) {
-    return(list(m = 0L, a = numeric(0), mu = numeric(0),
-                phi = numeric(0), beta = numeric(0), pi = numeric(0)))
+# Logical flag with the coercion of base R distribution functions; NA and other lengths are errors
+.as_flag <- function(x, name) {
+  if (is.logical(x) && length(x) == 1L && !is.na(x)) return(x)
+  x <- suppressWarnings(as.logical(x))
+  if (length(x) != 1L || is.na(x)) stop("'", name, "' must be TRUE or FALSE", call. = FALSE)
+  x
+}
+
+# Result of the samplers for a zero-length parameter, as in base R
+.na_draws <- function(n) {
+  warning("NAs produced", call. = FALSE)
+  rep(NA_integer_, n)
+}
+
+# Policy for the untruncated form with phi < phi_min(beta): keep the values and warn once per call
+.check_lkd_domain <- function(m, a, mu, phi, beta, pi) {
+  if (lkd_outside_domain_cpp(m, a, mu, phi, beta, pi)) {
+    warning("'phi' is below its minimum for the untruncated distribution, so the results do not ",
+            "describe a probability distribution; use 'truncate = TRUE' for the proper distribution",
+            call. = FALSE)
   }
-  m <- max(lens)
-  list(
-    m = m,
-    a = rep_len(as.double(a), m),
-    mu = rep_len(as.double(mu), m),
-    phi = rep_len(as.double(phi_eff), m),
-    beta = rep_len(as.double(beta), m),
-    pi = rep_len(as.double(pi), m)
-  )
 }
 
 #' @rdname lkd
 #' @export
 dlkd <- function(x, mu, phi = 1, beta = 0, b = NULL, log = FALSE,
                  truncate = FALSE, t.cap = NULL, n.threads = 1L) {
-  rc <- .recycle_lkd(x, mu, phi, beta, b)
+  rc <- .recycle_lkd(x, mu, phi, beta, b, truncate = truncate)
   if (rc$m == 0L) return(numeric(0))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   dlkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
-           log_p = isTRUE(log), truncate = isTRUE(truncate),
+           log_p = .as_flag(log, "log"), truncate = isTRUE(truncate),
            t_cap = tc, n_threads = as.integer(n.threads))
 }
 
@@ -429,11 +477,11 @@ dlkd <- function(x, mu, phi = 1, beta = 0, b = NULL, log = FALSE,
 plkd <- function(q, mu, phi = 1, beta = 0, b = NULL,
                  lower.tail = TRUE, log.p = FALSE,
                  truncate = FALSE, t.cap = NULL, n.threads = 1L) {
-  rc <- .recycle_lkd(q, mu, phi, beta, b)
+  rc <- .recycle_lkd(q, mu, phi, beta, b, truncate = truncate)
   if (rc$m == 0L) return(numeric(0))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   plkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
-           lower_tail = isTRUE(lower.tail), log_p = isTRUE(log.p),
+           lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
            truncate = isTRUE(truncate), t_cap = tc,
            n_threads = as.integer(n.threads))
 }
@@ -443,11 +491,11 @@ plkd <- function(q, mu, phi = 1, beta = 0, b = NULL,
 qlkd <- function(p, mu, phi = 1, beta = 0, b = NULL,
                  lower.tail = TRUE, log.p = FALSE,
                  truncate = FALSE, t.cap = NULL, n.threads = 1L) {
-  rc <- .recycle_lkd(p, mu, phi, beta, b)
+  rc <- .recycle_lkd(p, mu, phi, beta, b, truncate = truncate)
   if (rc$m == 0L) return(numeric(0))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   qlkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
-           lower_tail = isTRUE(lower.tail), log_p = isTRUE(log.p),
+           lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
            truncate = isTRUE(truncate), t_cap = tc,
            n_threads = as.integer(n.threads))
 }
@@ -463,9 +511,10 @@ rlkd <- function(n, mu, phi = 1, beta = 0, b = NULL,
   if (n == 0L) return(integer(0))
   method <- match.arg(method)
   mcode <- switch(method, auto = 0L, inversion = 1L, branching = 2L)
-  phi_eff <- .resolve_phi_lkd(phi, beta, b)
+  rc <- .recycle_lkd(NULL, mu, phi, beta, b, truncate = truncate, n = n)
+  if (rc$m == 0L) return(.na_draws(n))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
-  rlkd_cpp(n, as.double(mu), as.double(phi_eff), as.double(beta),
+  rlkd_cpp(n, rc$mu, rc$phi, rc$beta,
            method_code = mcode, truncate = isTRUE(truncate),
            t_cap = tc, n_threads = as.integer(n.threads))
 }
@@ -474,11 +523,11 @@ rlkd <- function(n, mu, phi = 1, beta = 0, b = NULL,
 #' @export
 dzilkd <- function(x, mu, phi = 1, beta = 0, pi = 0, b = NULL, log = FALSE,
                    truncate = FALSE, t.cap = NULL, n.threads = 1L) {
-  rc <- .recycle_zilkd(x, mu, phi, beta, pi, b)
+  rc <- .recycle_lkd(x, mu, phi, beta, b, pi, truncate)
   if (rc$m == 0L) return(numeric(0))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   dzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
-             log_p = isTRUE(log), truncate = isTRUE(truncate),
+             log_p = .as_flag(log, "log"), truncate = isTRUE(truncate),
              t_cap = tc, n_threads = as.integer(n.threads))
 }
 
@@ -487,11 +536,11 @@ dzilkd <- function(x, mu, phi = 1, beta = 0, pi = 0, b = NULL, log = FALSE,
 pzilkd <- function(q, mu, phi = 1, beta = 0, pi = 0, b = NULL,
                    lower.tail = TRUE, log.p = FALSE,
                    truncate = FALSE, t.cap = NULL, n.threads = 1L) {
-  rc <- .recycle_zilkd(q, mu, phi, beta, pi, b)
+  rc <- .recycle_lkd(q, mu, phi, beta, b, pi, truncate)
   if (rc$m == 0L) return(numeric(0))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   pzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
-             lower_tail = isTRUE(lower.tail), log_p = isTRUE(log.p),
+             lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
              truncate = isTRUE(truncate), t_cap = tc,
              n_threads = as.integer(n.threads))
 }
@@ -501,11 +550,11 @@ pzilkd <- function(q, mu, phi = 1, beta = 0, pi = 0, b = NULL,
 qzilkd <- function(p, mu, phi = 1, beta = 0, pi = 0, b = NULL,
                    lower.tail = TRUE, log.p = FALSE,
                    truncate = FALSE, t.cap = NULL, n.threads = 1L) {
-  rc <- .recycle_zilkd(p, mu, phi, beta, pi, b)
+  rc <- .recycle_lkd(p, mu, phi, beta, b, pi, truncate)
   if (rc$m == 0L) return(numeric(0))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   qzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
-             lower_tail = isTRUE(lower.tail), log_p = isTRUE(log.p),
+             lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
              truncate = isTRUE(truncate), t_cap = tc,
              n_threads = as.integer(n.threads))
 }
@@ -518,9 +567,10 @@ rzilkd <- function(n, mu, phi = 1, beta = 0, pi = 0, b = NULL,
   n <- as.integer(n)
   if (is.na(n) || n < 0L) stop("invalid arguments: 'n' must be a non-negative integer")
   if (n == 0L) return(integer(0))
-  phi_eff <- .resolve_phi_lkd(phi, beta, b)
+  rc <- .recycle_lkd(NULL, mu, phi, beta, b, pi, truncate, n)
+  if (rc$m == 0L) return(.na_draws(n))
   tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
-  rzilkd_cpp(n, as.double(mu), as.double(phi_eff), as.double(beta), as.double(pi),
+  rzilkd_cpp(n, rc$mu, rc$phi, rc$beta, rc$pi,
              truncate = isTRUE(truncate), t_cap = tc,
              n_threads = as.integer(n.threads))
 }

@@ -15,6 +15,9 @@ namespace lkd {
 using detail::LinearProdEval;
 using detail::eval_linear_prod;
 using detail::log_sum_exp2;
+using detail::log1m_exp;
+using detail::LogSum;
+using detail::CompensatedSum;
 using detail::draw_poisson_rng;
 using detail::draw_nbinom_rng;
 
@@ -66,6 +69,13 @@ inline double phi_min_full(double beta) noexcept {
   const double omb = 1.0 - beta;
   return std::max(omb, 1.0 / omb);
 }
+
+// Parameter space of the distribution functions. mu = 0 and phi = Inf are the limits a = 0, where the
+// law is a point mass at 0; beta = 1 and beta = -Inf (its mirror image) have no finite psi(beta).
+inline bool valid_params(double mu, double phi, double beta) noexcept {
+  return mu >= 0.0 && std::isfinite(mu) && phi > 0.0 && beta < 1.0 && std::isfinite(beta);
+}
+inline bool is_point_mass(double mu, double phi) noexcept { return mu == 0.0 || std::isinf(phi); }
 
 // Largest count used internally; one below INT_MAX so that k + 1 never overflows
 constexpr int kMaxCount = std::numeric_limits<int>::max() - 1;
@@ -120,11 +130,12 @@ inline void fold_shape(double& a, double& b, double& beta) noexcept {
   beta = -beta / omb;
 }
 
-// TRUE when sum_{k > x} (k + 1)^4 p(k) < exp(log_ref - kLogNegl).
+// TRUE when sum_{k > x} (k + 1)^m p(k) < exp(log_ref - kLogNegl).
 // The tail is bounded by a geometric series: rho >= p(k+1)/p(k) for all k >= x (needs x >= 2).
-// The weight (k + 1)^4 covers the largest moment in use, the square of a score term of order k^2.
+// The default m = 4 covers the largest moment in use, the square of a score term of order k^2;
+// m = 0 is enough for a probability.
 inline bool tail_negligible(int x, double lp, double lp_prev, double log_ref,
-                            double a, double b, double beta) noexcept {
+                            double a, double b, double beta, int m = 4) noexcept {
   if (x < 2 || lp - log_ref > -kLogNegl) return false;
   if (lp == -std::numeric_limits<double>::infinity()) return lp_prev == lp; // no mass left to add
   fold_shape(a, b, beta);
@@ -142,9 +153,9 @@ inline bool tail_negligible(int x, double lp, double lp_prev, double log_ref,
                    beta * std::max(1.0, 3.0 / ((1.0 - beta) * (dx + 2.0))));
   }
   const double g = (dx + 2.0) / (dx + 1.0);
-  rho *= g * g * g * g;
+  for (int i = 0; i < m; ++i) rho *= g;
   if (!(rho < 1.0)) return false;
-  return lp + 4.0 * std::log1p(dx) + std::log(rho) - std::log1p(-rho) - log_ref < -kLogNegl;
+  return lp + m * std::log1p(dx) + std::log(rho) - std::log1p(-rho) - log_ref < -kLogNegl;
 }
 
 struct ObsDerivs {
@@ -232,26 +243,28 @@ inline int first_count(int last, double mu, double b, double beta,
   return 0;
 }
 
-// log sum_{k=from}^{to} p(k), stopping once the remaining tail is negligible.
-// If the support ends before `to`, `to` is lowered to the last valid point.
+// log sum_{k=from}^{to} p(k), stopping once the remaining tail is negligible (weight (k + 1)^m, see
+// tail_negligible). If the support ends before `to`, `to` is lowered to the last valid point.
 // NaN when kMaxCount or kMaxTerms is reached with a non-negligible remainder, or when p(0) is not
 // finite on the log scale (mu * w overflows).
-inline double log_pmf_sum(int from, int& to, double mu, double b, double beta) noexcept {
+inline double log_pmf_sum(int from, int& to, double mu, double b, double beta, int m = 4) noexcept {
   const double a = mu * (1.0 - b - beta);
   const int last = std::min(to, kMaxCount);
-  double acc = -std::numeric_limits<double>::infinity();
-  double lp_prev = acc;
-  if (from == 0) from = first_count(last, mu, b, beta);
+  LogSum acc;
+  double lp_prev = -std::numeric_limits<double>::infinity();
+  from = std::max(from, first_count(last, mu, b, beta));
   for (int k = from; k <= last; ++k) {
     const double lp = logpmf_mubbeta(k, mu, b, beta);
     if (std::isnan(lp) || (k == 0 && !std::isfinite(lp))) return std::numeric_limits<double>::quiet_NaN();
     if (!std::isfinite(lp)) { to = k - 1; break; }
-    acc = log_sum_exp2(acc, lp);
-    if (k > from && tail_negligible(k, lp, lp_prev, acc, a, b, beta)) break;
+    acc.add(lp);
+    // The sum is at least its largest term, so the full test is needed only below that margin
+    if (k > from && lp - acc.top <= -kLogNegl &&
+        tail_negligible(k, lp, lp_prev, acc.value(), a, b, beta, m)) break;
     if (k == kMaxCount || k - from >= kMaxTerms) return std::numeric_limits<double>::quiet_NaN();
     lp_prev = lp;
   }
-  return acc;
+  return acc.value();
 }
 
 // Probability of the counts above kMaxCount: 0 when it underflows or lies beyond a finite support,
@@ -486,85 +499,99 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   return out;
 }
 
-// Tail-safe CDF for LKD (both non-truncated and truncated)
+// Bound on the number of terms of a direct upper sum: kLogNegl over the asymptotic decay rate
+inline double upper_sum_length(double a, double b, double beta) noexcept {
+  fold_shape(a, b, beta);
+  const double r = beta / b;
+  double lg = 0.0;
+  if (b > 0.0 && std::isfinite(r)) lg = b * psi(beta) + (r > 0.0 ? std::log1p(r) / r : 1.0);
+  const double rate = -(std::log(b + beta) + lg);
+  return (rate > 0.0) ? kLogNegl / rate : std::numeric_limits<double>::infinity();
+}
+
+// CDF or upper tail of the LKD (non-truncated and truncated). The requested tail is summed directly
+// where it is small; log(P) for P near 1 is obtained from the opposite tail.
 inline double lkd_cdf_scalar(double q_real, double mu, double phi, double beta,
                              bool lower_tail, bool log_p,
                              bool truncate = false, int t_cap = -1) noexcept {
-  if (mu <= 0.0 || phi <= 0.0 || beta >= 1.0 || std::isnan(q_real)) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  if (q_real < 0.0) {
-    if (lower_tail) return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
-    return log_p ? 0.0 : 1.0;
-  }
-  if (!std::isfinite(q_real)) {
-    if (lower_tail) return log_p ? 0.0 : 1.0;
-    return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
-  }
+  const double neg_inf = -std::numeric_limits<double>::infinity();
+  if (!valid_params(mu, phi, beta) || std::isnan(q_real)) return std::numeric_limits<double>::quiet_NaN();
+  const double p_one = log_p ? 0.0 : 1.0;
+  const double p_zero = log_p ? neg_inf : 0.0;
+  if (q_real < 0.0) return lower_tail ? p_zero : p_one;
+  if (!std::isfinite(q_real) || is_point_mass(mu, phi)) return lower_tail ? p_one : p_zero;
 
   const double omb = 1.0 - beta;
   const double w = std::sqrt(omb / phi);
   const double a = mu * w;
   const double b = omb - w;
   const int xm = xmax_support(a, b, beta);
-  const int qi = to_count(std::floor(q_real));
+  const int qi = to_count(detail::floor_quantile(q_real));
 
   if (!lower_tail && qi >= kMaxCount) {
     const double tail = prob_beyond_range(mu, phi, beta, truncate, t_cap);
     return log_p ? std::log(tail) : tail;
   }
 
-  // Truncated finite-support case
+  // Truncated finite-support case: the two partial sums add up to the normalizing constant
   if (truncate && (xm >= 0 || t_cap > 0)) {
     int t_lim = (xm >= 0) ? xm : t_cap;
     if (t_cap > 0 && t_cap < t_lim) t_lim = t_cap;
-    if (qi >= t_lim && t_lim < kMaxCount) {
-      if (lower_tail) return log_p ? 0.0 : 1.0;
-      return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
-    }
-    const double log_Kt = log_pmf_sum(0, t_lim, mu, b, beta);
-    int upto = lower_tail ? qi : t_lim;
-    const double log_num = log_pmf_sum(lower_tail ? 0 : qi + 1, upto, mu, b, beta);
-    double log_val = log_num - log_Kt;
-    if (log_val > 0.0) log_val = 0.0;
+    if (qi >= t_lim && t_lim < kMaxCount) return lower_tail ? p_one : p_zero;
+    int to_lo = qi, to_up = t_lim;
+    const double lo = log_pmf_sum(0, to_lo, mu, b, beta);
+    const double up = log_pmf_sum(qi + 1, to_up, mu, b, beta, 0);
+    if (std::isnan(lo) || std::isnan(up)) return std::numeric_limits<double>::quiet_NaN();
+    const double num = lower_tail ? lo : up;
+    const double other = lower_tail ? up : lo;
+    const double log_Kt = log_sum_exp2(lo, up);
+    const double log_val = (num <= other) ? num - log_Kt : log1m_exp(std::min(0.0, other - log_Kt));
     return log_p ? log_val : std::exp(log_val);
   }
 
-  // Non-truncated case: direct upper-tail log-sum-exp when !lower_tail and q > mu
-  if (!lower_tail && static_cast<double>(qi) >= mu) {
-    double log_tail = -std::numeric_limits<double>::infinity();
-    const int lim = (xm >= 0) ? xm : kMaxCount;
-    for (int k = qi + 1; k <= lim; ++k) {
-      const double lp = logpmf_mubbeta(k, mu, b, beta);
-      if (!std::isfinite(lp)) break;
-      log_tail = log_sum_exp2(log_tail, lp);
-      if (k > qi + 5 && (lp - log_tail) < -37.0) break; // < 1e-16 relative contribution
-      if (k == kMaxCount || k - qi >= kMaxTerms) return std::numeric_limits<double>::quiet_NaN();
-    }
-    if (log_tail > 0.0) log_tail = 0.0;
+  // Non-truncated case, upper tail beyond the mean
+  const bool beyond_mean = static_cast<double>(qi) >= mu;
+  const bool long_tail = xm < 0 && !(upper_sum_length(a, b, beta) < 1e5);
+  if (!lower_tail && beyond_mean && !long_tail) {
+    int to = (xm >= 0) ? xm : kMaxCount;
+    const double log_tail = std::min(log_pmf_sum(qi + 1, to, mu, b, beta, 0), 0.0);
     return log_p ? log_tail : std::exp(log_tail);
   }
 
-  // Lower-tail log-sum-exp
+  // p(0) is kept apart: it is near 1 when a heavy tail makes the upper sum long, and then
+  // {1 - p(0)} - sum_{k=1}^{q} p(k) gives P(Y > q) without cancellation
   int lim = (xm >= 0) ? std::min(qi, xm) : qi;
-  double log_cdf = log_pmf_sum(0, lim, mu, b, beta);
-  if (log_cdf > 0.0) log_cdf = 0.0;
-  if (lower_tail) {
-    return log_p ? log_cdf : std::exp(log_cdf);
-  } else {
-    // Here q < mu so F(q) is away from 1; safe complement in log space via log1p(-exp(log_cdf))
-    const double val = -std::expm1(log_cdf);
-    return log_p ? std::log(val) : val;
+  const double lp0 = logpmf_mubbeta(0, mu, b, beta);
+  const double ls1 = (lim >= 1) ? log_pmf_sum(1, lim, mu, b, beta) : neg_inf;
+  if (!std::isfinite(lp0) || std::isnan(ls1)) return std::numeric_limits<double>::quiet_NaN();
+  const double log_cdf = std::min(log_sum_exp2(lp0, ls1), 0.0);
+  if (lower_tail && !log_p) return std::exp(log_cdf);
+  // F(q) well below 1, or a mass function that does not add up to 1
+  if (log_cdf < -0.1 || xm >= 0) {
+    if (lower_tail) return log_cdf;
+    return log_p ? log1m_exp(log_cdf) : -std::expm1(log_cdf);
   }
+
+  const double s0 = -std::expm1(lp0);
+  double tail = std::max(0.0, s0 - std::exp(ls1));
+  // Where the subtraction cancels the upper tail is summed directly; a sum of more than about 1e5
+  // terms is made only for an upper tail beyond the mean
+  if (tail < 0.01 * s0 && (!long_tail || (!lower_tail && beyond_mean))) {
+    int to = kMaxCount;
+    tail = std::exp(log_pmf_sum(qi + 1, to, mu, b, beta, 0));
+  }
+  if (lower_tail) return std::log1p(-tail);
+  return log_p ? std::log(tail) : tail;
 }
 
-// Tail-safe exact discrete quantile inf{x >= 0 : F(x) >= p} with IEEE 754 guard
-inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double beta,
-                                  bool lower_tail, bool log_p,
-                                  bool truncate = false, int t_cap = -1) noexcept {
-  if (mu <= 0.0 || phi <= 0.0 || beta >= 1.0 || std::isnan(prob_in)) {
+// Candidate for the quantile by one search over the mass function; see lkd_quantile_scalar
+inline double lkd_quantile_search(double prob_in, double mu, double phi, double beta,
+                                  bool lower_tail, bool log_p, bool truncate, int t_cap) noexcept {
+  if (!valid_params(mu, phi, beta) || std::isnan(prob_in) ||
+      (log_p ? prob_in > 0.0 : (prob_in < 0.0 || prob_in > 1.0))) {
     return std::numeric_limits<double>::quiet_NaN();
   }
+  if (is_point_mass(mu, phi)) return 0.0;
   const double omb = 1.0 - beta;
   const double w = std::sqrt(omb / phi);
   const double a = mu * w;
@@ -578,11 +605,9 @@ inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double 
   const double upper_bound = is_trunc ? (t_lim < kMaxCount ? static_cast<double>(t_lim) : nan_v) : std::numeric_limits<double>::infinity();
 
   if (log_p) {
-    if (prob_in > 0.0) return std::numeric_limits<double>::quiet_NaN();
     if (prob_in == -std::numeric_limits<double>::infinity()) return lower_tail ? 0.0 : upper_bound;
     if (prob_in == 0.0) return lower_tail ? upper_bound : 0.0;
   } else {
-    if (prob_in < 0.0 || prob_in > 1.0) return std::numeric_limits<double>::quiet_NaN();
     if (prob_in == 0.0) return lower_tail ? 0.0 : upper_bound;
     if (prob_in == 1.0) return lower_tail ? upper_bound : 0.0;
   }
@@ -600,12 +625,13 @@ inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double 
   // through rounding, NaN when the search leaves the int range or the work bound
   const auto search_lower = [&](double target) -> double {
     const int from = first_count(std::min(t_lim, kMaxCount), mu, b, beta, target + log_Kt);
-    double log_cdf = -std::numeric_limits<double>::infinity();
-    double lp_prev = log_cdf;
+    LogSum cdf;
+    double lp_prev = -std::numeric_limits<double>::infinity();
     for (int k = from; k <= t_lim; ++k) {
       const double lp = logpmf_mubbeta(k, mu, b, beta) - log_Kt;
       if (!std::isfinite(lp)) return (k > 0) ? static_cast<double>(k - 1) : nan_v;
-      log_cdf = log_sum_exp2(log_cdf, lp);
+      cdf.add(lp);
+      const double log_cdf = cdf.value();
       if (log_cdf >= target) return static_cast<double>(k);
       if (tail_negligible(k, lp, lp_prev, log_cdf, a, b, beta)) return -1.0;
       if (k == kMaxCount || k - from >= kMaxTerms) return nan_v;
@@ -615,12 +641,21 @@ inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double 
   };
 
   double target_log_s;
+  // A log probability near 0 is resolved only by its complement
+  if (log_p && !lower_tail && prob_in > -1e-3) {
+    const double x = search_lower(log1m_exp(prob_in) + std::log1p(-eps_guard));
+    return (x != -1.0) ? x : nan_v;
+  }
   if (lower_tail) {
     const double target_log = (log_p ? prob_in : std::log(prob_in)) + std::log1p(-eps_guard);
-    target_log_s = std::log(-std::expm1(target_log));
+    // The search through F needs p(k) well above the rounding of F (about 1e-13); in a tail of n terms
+    // p(k) is of the order of {1 - F(k)} / n
+    const bool deep = log_p &&
+      prob_in > -1e-10 * std::min(1e5, std::max(1.0, upper_sum_length(a, b, beta)));
+    target_log_s = deep ? log1m_exp(prob_in) - std::log1p(-eps_guard) : log1m_exp(target_log);
     // For large mu the rounding error of F grows with |log p(k)|: above F = 1 - e^-1 the search uses
     // the upper tail, which is accurate relative to 1 - F
-    if (mu < 1000.0 || target_log_s > -1.0) {
+    if (!deep && (mu < 1000.0 || target_log_s > -1.0)) {
       const double x = search_lower(target_log);
       if (x != -1.0) return x;
     }
@@ -652,6 +687,32 @@ inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double 
     else lo = mid + 1;
   }
   return (lo < kMaxCount) ? static_cast<double>(lo) : nan_v;
+}
+
+// Last count at which the distribution function can change
+inline double last_count(double mu, double phi, double beta, bool truncate, int t_cap) noexcept {
+  const double w = std::sqrt((1.0 - beta) / phi);
+  const int xm = xmax_support(mu * w, 1.0 - beta - w, beta);
+  int last = (xm >= 0) ? std::min(xm, kMaxCount - 1) : kMaxCount - 1;
+  if (truncate && t_cap > 0) last = std::min(last, t_cap);
+  return static_cast<double>(last);
+}
+
+// TRUE where the search through the upper tail resolves the quantile better than F on the natural
+// scale: for large mu the rounding error of F near 1 exceeds p(k). `upper` is 1 - p of the LKD.
+inline bool search_is_sharper(double upper, double mu, bool lower_tail, bool log_p) noexcept {
+  return lower_tail && !log_p && mu >= 1000.0 && upper < 0.01;
+}
+
+// Quantile inf{x >= 0 : F(x) >= p}, with F as computed by lkd_cdf_scalar on the same scale
+inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double beta,
+                                  bool lower_tail, bool log_p,
+                                  bool truncate = false, int t_cap = -1) noexcept {
+  const double x = lkd_quantile_search(prob_in, mu, phi, beta, lower_tail, log_p, truncate, t_cap);
+  if (!std::isfinite(x) || is_point_mass(mu, phi)) return x;
+  return detail::refine_quantile(x, prob_in, lower_tail, log_p, last_count(mu, phi, beta, truncate, t_cap),
+    search_is_sharper(1.0 - prob_in, mu, lower_tail, log_p),
+    [&](double v) { return lkd_cdf_scalar(v, mu, phi, beta, lower_tail, log_p, truncate, t_cap); });
 }
 
 // Returned by the samplers when a draw exceeds the int range or the work bound (NA_INTEGER in R)
@@ -689,6 +750,12 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
   return (y < 0 || total > kMaxCount) ? kNoDraw : static_cast<int>(total);
 }
 
+// TRUE when the total progeny of the branching process has the requested law: the non-truncated domain
+// without a truncation point
+inline bool branching_applies(double phi, double beta, bool truncate, int t_cap) noexcept {
+  return phi >= phi_min_full(fold_beta_nonneg(beta)) - 1e-12 && !(truncate && t_cap > 0);
+}
+
 // Ch. 16 Thread-safe Inversion RNG (works for both non-truncated and truncated normalized LKD)
 template <typename URNG>
 inline int rlkd_inversion(double mu, double phi, double beta,
@@ -711,14 +778,14 @@ inline int rlkd_inversion(double mu, double phi, double beta,
   }
   if (std::isnan(log_Kt)) return kNoDraw;
 
-  double cdf = 0.0;
+  CompensatedSum cdf;
   double lp_prev = -std::numeric_limits<double>::infinity();
   const int from = first_count(std::min(t_lim, kMaxCount), mu, b, beta);
   for (int k = from; k <= t_lim; ++k) {
     const double lp = logpmf_mubbeta(k, mu, b, beta) - log_Kt;
     if (!std::isfinite(lp)) return (k > 0) ? k - 1 : kNoDraw;
-    cdf += std::exp(lp);
-    if (u <= cdf || tail_negligible(k, lp, lp_prev, 0.0, a, b, beta)) return k;
+    cdf.add(std::exp(lp));
+    if (u <= cdf.value() || tail_negligible(k, lp, lp_prev, 0.0, a, b, beta)) return k;
     if (k == kMaxCount || k - from >= kMaxTerms) return kNoDraw;
     lp_prev = lp;
   }
@@ -728,27 +795,36 @@ inline int rlkd_inversion(double mu, double phi, double beta,
 template <typename URNG>
 inline int rlkd_auto(double mu, double phi, double beta,
                      bool truncate, int t_cap, URNG& rng) {
+  if (is_point_mass(mu, phi)) return 0;
   const double tb = fold_beta_nonneg(beta);
-  const bool non_trunc_ok = (phi >= phi_min_full(tb) - 1e-12) && !(truncate && t_cap > 0);
-  if (non_trunc_ok && (mu > 25.0 || tb > 0.6)) {
+  if (branching_applies(phi, beta, truncate, t_cap) && (mu > 25.0 || tb > 0.6)) {
     return rlkd_branching(mu, phi, tb, rng);
   }
   return rlkd_inversion(mu, phi, beta, truncate, t_cap, rng);
 }
 
+// log{pi + (1 - pi) exp(lf)}, accurate also when the value is near 0
+inline double log_mix_zero(double pi, double lf) noexcept {
+  if (pi == 0.0) return lf;
+  if (pi == 1.0) return 0.0;
+  const double v = log_sum_exp2(std::log(pi), std::log1p(-pi) + lf);
+  return (v > -0.5) ? std::log1p((1.0 - pi) * std::expm1(lf)) : v;
+}
+
 // ZILKD scalar helpers
 inline double zilkd_logpmf_scalar(int y, double mu, double phi, double beta, double pi,
                                   bool truncate = false, int t_cap = -1) noexcept {
-  if (pi < 0.0 || pi > 1.0 || mu <= 0.0 || phi <= 0.0 || beta >= 1.0) {
+  if (!(pi >= 0.0 && pi <= 1.0) || !valid_params(mu, phi, beta)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
   if (y < 0) return -std::numeric_limits<double>::infinity();
+  if (is_point_mass(mu, phi)) return (y == 0) ? 0.0 : -std::numeric_limits<double>::infinity();
   double lp_base = truncate ? eval_trunc_orth(y, mu, phi, beta, 0, t_cap).ll_trunc
                             : logpmf_orth(y, mu, phi, beta);
   if (y == 0) {
     if (pi == 0.0) return lp_base;
     if (pi == 1.0) return 0.0;
-    return log_sum_exp2(std::log(pi), std::log1p(-pi) + lp_base);
+    return log_mix_zero(pi, lp_base);
   } else {
     if (pi == 1.0) return -std::numeric_limits<double>::infinity();
     return std::log1p(-pi) + lp_base;
@@ -758,18 +834,19 @@ inline double zilkd_logpmf_scalar(int y, double mu, double phi, double beta, dou
 inline double zilkd_cdf_scalar(double q_real, double mu, double phi, double beta, double pi,
                                bool lower_tail, bool log_p,
                                bool truncate = false, int t_cap = -1) noexcept {
-  if (pi < 0.0 || pi > 1.0 || mu <= 0.0 || phi <= 0.0 || beta >= 1.0 || std::isnan(q_real)) {
+  if (!(pi >= 0.0 && pi <= 1.0) || !valid_params(mu, phi, beta) || std::isnan(q_real)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
   if (q_real < 0.0) {
     if (lower_tail) return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
     return log_p ? 0.0 : 1.0;
   }
+  if (lower_tail && !log_p) {
+    return std::min(1.0, pi + (1.0 - pi) * lkd_cdf_scalar(q_real, mu, phi, beta, true, false, truncate, t_cap));
+  }
   if (lower_tail) {
     const double lf = lkd_cdf_scalar(q_real, mu, phi, beta, true, true, truncate, t_cap);
-    double log_val = (pi == 0.0) ? lf : (pi == 1.0 ? 0.0 : log_sum_exp2(std::log(pi), std::log1p(-pi) + lf));
-    if (log_val > 0.0) log_val = 0.0;
-    return log_p ? log_val : std::exp(log_val);
+    return std::min(log_mix_zero(pi, lf), 0.0);
   } else {
     if (pi == 1.0) return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
     const double ls = lkd_cdf_scalar(q_real, mu, phi, beta, false, true, truncate, t_cap);
@@ -779,26 +856,41 @@ inline double zilkd_cdf_scalar(double q_real, double mu, double phi, double beta
   }
 }
 
+// Candidate for the quantile through the probability rescaled to the LKD component, 0 < pi < 1
+inline double zilkd_quantile_search(double prob_in, double mu, double phi, double beta, double pi,
+                                    bool lower_tail, bool log_p, bool truncate, int t_cap) noexcept {
+  // A log probability near 0 is resolved only by its complement
+  const bool deep = log_p && prob_in > (lower_tail ? -1e-8 : -1e-3) && prob_in < 0.0;
+  if (lower_tail != deep) {
+    const double p_lin = !log_p ? prob_in : (lower_tail ? std::exp(prob_in) : -std::expm1(prob_in));
+    if (p_lin <= pi) return 0.0;
+    const double p_adj = (p_lin - pi) / (1.0 - pi);
+    // p_adj can round to 1 for p < 1, and then only the complement locates the quantile
+    if (p_adj < 1.0 || detail::is_end_prob(prob_in, log_p)) {
+      return lkd_quantile_search(std::min(1.0, p_adj), mu, phi, beta, true, false, truncate, t_cap);
+    }
+  }
+  const double log_s = lower_tail ? (log_p ? log1m_exp(prob_in) : std::log1p(-prob_in))
+                                  : (log_p ? prob_in : std::log(prob_in));
+  const double log_adj = log_s - std::log1p(-pi);
+  if (log_adj >= 0.0) return 0.0;
+  return lkd_quantile_search(log_adj, mu, phi, beta, false, true, truncate, t_cap);
+}
+
+// Quantile inf{x >= 0 : F(x) >= p}, with F as computed by zilkd_cdf_scalar on the same scale
 inline double zilkd_quantile_scalar(double prob_in, double mu, double phi, double beta, double pi,
                                     bool lower_tail, bool log_p,
                                     bool truncate = false, int t_cap = -1) noexcept {
-  if (pi < 0.0 || pi > 1.0 || mu <= 0.0 || phi <= 0.0 || beta >= 1.0 || std::isnan(prob_in)) {
+  if (!(pi >= 0.0 && pi <= 1.0) || !valid_params(mu, phi, beta) || std::isnan(prob_in) ||
+      (log_p ? prob_in > 0.0 : (prob_in < 0.0 || prob_in > 1.0))) {
     return std::numeric_limits<double>::quiet_NaN();
   }
-  const double p_lin = log_p ? std::exp(prob_in) : prob_in;
-  if (p_lin < 0.0 || p_lin > 1.0) return std::numeric_limits<double>::quiet_NaN();
-  if (pi == 1.0) return 0.0;
-
-  if (lower_tail) {
-    if (p_lin <= pi) return 0.0;
-    const double p_adj = (p_lin - pi) / (1.0 - pi);
-    return lkd_quantile_scalar(p_adj, mu, phi, beta, true, false, truncate, t_cap);
-  } else {
-    const double log_s = log_p ? prob_in : std::log(prob_in);
-    const double log_adj = log_s - std::log1p(-pi);
-    if (log_adj >= 0.0) return 0.0;
-    return lkd_quantile_scalar(log_adj, mu, phi, beta, false, true, truncate, t_cap);
-  }
+  if (pi == 1.0 || is_point_mass(mu, phi)) return 0.0;
+  if (pi == 0.0) return lkd_quantile_scalar(prob_in, mu, phi, beta, lower_tail, log_p, truncate, t_cap);
+  const double x = zilkd_quantile_search(prob_in, mu, phi, beta, pi, lower_tail, log_p, truncate, t_cap);
+  return detail::refine_quantile(x, prob_in, lower_tail, log_p, last_count(mu, phi, beta, truncate, t_cap),
+    search_is_sharper((1.0 - prob_in) / (1.0 - pi), mu, lower_tail, log_p),
+    [&](double v) { return zilkd_cdf_scalar(v, mu, phi, beta, pi, lower_tail, log_p, truncate, t_cap); });
 }
 
 } // namespace lkd

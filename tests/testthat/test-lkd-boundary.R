@@ -137,7 +137,9 @@ test_that("Large means are summed around the mode and match full summation", {
       A <- y * w + (1 - beta - w) * y
       psi <- log1p(-beta) / beta
       lp <- A * psi - lgamma(y + 1) + log(y * w) + sum(log(A + beta * seq_len(y - 1)))
-      expect_equal(dlkd(y, y, 0.9, beta, log = TRUE), lp, tolerance = 1e-9)
+      # phi = 0.9 is outside the untruncated domain; the values are those of the product formula
+      expect_warning(d <- dlkd(y, y, 0.9, beta, log = TRUE), "untruncated distribution")
+      expect_equal(d, lp, tolerance = 1e-9)
     }
   }
 })
@@ -185,8 +187,8 @@ test_that("Log-product is exact for a subnormal step and for a last factor far b
   expect_equal(dlkd(10500, 1e5, 40, 5e-324, log = TRUE), ref, tolerance = 1e-14)
   expect_equal(dlkd(10500, 1e5, 40, 1e-300, log = TRUE), ref, tolerance = 1e-14)
   # Reference values with 60-digit arithmetic (mpmath)
-  expect_equal(dlkd(c(7400000, 7460000), 1e6, 1.125, -0.5, log = TRUE),
-               c(-8000470.59799744083, -8183884.64579151955), tolerance = 1e-14)
+  expect_warning(d <- dlkd(c(7400000, 7460000), 1e6, 1.125, -0.5, log = TRUE), "untruncated distribution")
+  expect_equal(d, c(-8000470.59799744083, -8183884.64579151955), tolerance = 1e-14)
 })
 
 test_that("Counts beyond the int range give NaN with a warning unless the answer is exact", {

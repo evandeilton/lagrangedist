@@ -62,6 +62,126 @@ inline double log_sum_exp2(double a, double b) noexcept {
   return b + std::log1p(std::exp(a - b));
 }
 
+// Stable log(1 - exp(x)) for x <= 0
+inline double log1m_exp(double x) noexcept {
+  return (x > -0.6931471805599453) ? std::log(-std::expm1(x)) : std::log1p(-std::exp(x));
+}
+
+// Compensated (Neumaier) sum of non-negative terms
+struct CompensatedSum {
+  double sum = 0.0, comp = 0.0;
+  void add(double t) noexcept {
+    const double s = sum + t;
+    comp += (sum >= t) ? (sum - s) + t : (t - s) + sum;
+    sum = s;
+  }
+  double value() const noexcept { return sum + comp; }
+};
+
+// log(sum of exp(lp)): the terms are scaled by the largest one, so that nothing underflows or
+// overflows, and added with compensation
+struct LogSum {
+  double top = -std::numeric_limits<double>::infinity(); // largest log term
+  CompensatedSum scaled;
+  void add(double lp) noexcept {
+    if (lp == -std::numeric_limits<double>::infinity()) return;
+    if (lp <= top) {
+      scaled.add(std::exp(lp - top));
+      return;
+    }
+    const double f = std::exp(top - lp); // 0 for the first term; NaN is propagated
+    scaled.sum *= f;
+    scaled.comp *= f;
+    scaled.add(1.0);
+    top = lp;
+  }
+  double value() const noexcept {
+    return (scaled.sum == 0.0) ? top : top + std::log(scaled.value());
+  }
+};
+
+// Largest integer <= q, with the tolerance 1e-7 of the distribution functions of base R
+inline double floor_quantile(double q) noexcept { return std::floor(q + 1e-7); }
+
+// TRUE for a probability of exactly 0 or 1, whose quantile is an end of the support
+inline bool is_end_prob(double p, bool log_p) noexcept {
+  return log_p ? (p == 0.0 || std::isinf(p)) : (p == 0.0 || p == 1.0);
+}
+
+// Smallest integer v in [0, v_max] with cdf(v) at or past `target` (>= in the lower tail, <= in the
+// upper one) for a monotone cdf, searched outward from x; its cdf value is stored in f_at. NaN if
+// there is none or cdf is NaN.
+template <typename Cdf>
+inline double smallest_reaching(double x, double target, bool lower_tail, double v_max,
+                                const Cdf& cdf, double& f_at) {
+  const double nan_v = std::numeric_limits<double>::quiet_NaN();
+  const auto reached = [&](double f) { return lower_tail ? f >= target : f <= target; };
+  double lo = -1.0, hi = x; // cdf misses the target at lo and reaches it at hi
+  double f = cdf(x);
+  if (std::isnan(f)) return nan_v;
+  if (reached(f)) {
+    f_at = f;
+    for (double step = 1.0; hi > 0.0; step *= 2.0) {
+      const double v = std::max(0.0, hi - step);
+      f = cdf(v);
+      if (std::isnan(f)) return nan_v;
+      if (!reached(f)) { lo = v; break; }
+      hi = v;
+      f_at = f;
+    }
+  } else {
+    lo = x;
+    for (double step = 1.0; ; step *= 2.0) {
+      if (lo >= v_max) return nan_v;
+      hi = std::min(v_max, lo + step);
+      f = cdf(hi);
+      if (std::isnan(f)) return nan_v;
+      if (reached(f)) { f_at = f; break; }
+      lo = hi;
+    }
+  }
+  while (hi - lo > 1.0) {
+    const double mid = std::floor(lo + 0.5 * (hi - lo));
+    f = cdf(mid);
+    if (std::isnan(f)) return nan_v;
+    if (reached(f)) { hi = mid; f_at = f; }
+    else lo = mid;
+  }
+  return hi;
+}
+
+// Quantile defined by the distribution function itself, on the requested scale, from a nearby
+// candidate x: the smallest v whose cdf(v) reaches p within a relative tolerance of 64 epsilons.
+// When a later v attains p exactly it is preferred, so that the quantile inverts cdf wherever cdf
+// changes. A correct candidate costs two evaluations of cdf. With keep = true (x is known better than
+// the rounding of cdf allows) x is replaced only by a v that attains p exactly.
+template <typename Cdf>
+inline double refine_quantile(double x, double p, bool lower_tail, bool log_p, double v_max,
+                              bool keep, const Cdf& cdf) {
+  if (!std::isfinite(x) || is_end_prob(p, log_p)) return x;
+  double f = 0.0;
+  if (keep) {
+    const double v = smallest_reaching(x, p, lower_tail, v_max, cdf, f);
+    return (!std::isnan(v) && f == p) ? v : x;
+  }
+  const double e = 64.0 * std::numeric_limits<double>::epsilon();
+  // An upper-tail probability within rounding of 1 has no room for the tolerance
+  double target = p;
+  if (lower_tail) target = log_p ? p * (1.0 + e) : p * (1.0 - e);
+  else if (log_p) target = p * (1.0 - e);
+  else if (1.0 - p > 32.0 * e) target = p * (1.0 + e);
+  const double v = smallest_reaching(x, target, lower_tail, v_max, cdf, f);
+  if (std::isnan(v)) return x;
+  if (v >= v_max || (lower_tail ? f >= p : f <= p)) return v;
+  const double exact = smallest_reaching(v + 1.0, p, lower_tail, v_max, cdf, f);
+  return (!std::isnan(exact) && f == p) ? exact : v;
+}
+
+// Non-integer test with the tolerance of the density functions of base R
+inline bool is_nonint(double x) noexcept {
+  return std::abs(x - std::nearbyint(x)) > 1e-9 * std::max(1.0, std::abs(x));
+}
+
 // Stable log(choose(n, k)) via std::lgamma
 inline double log_choose(int n, int k) noexcept {
   if (k < 0 || k > n) return -std::numeric_limits<double>::infinity();

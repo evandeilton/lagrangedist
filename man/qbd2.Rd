@@ -26,12 +26,12 @@ rqbd2(
 \arguments{
 \item{x, q}{Numeric vector of quantiles. The density gives probability zero,
 with a warning, to non-integer \code{x}; the distribution function rounds \code{q}
-down.}
+down, as \code{floor(q + 1e-7)}.}
 
-\item{size}{Vector of positive integers, the numbers of trials; converted
-with \link[base:as.integer]{as.integer}.}
+\item{size}{Vector of non-negative integers, the numbers of trials. A
+non-integer value gives \code{NaN} with a warning, as in \code{\link[stats:dbinom]{stats::dbinom()}}.}
 
-\item{prob}{Numeric vector of mean proportions in \eqn{(0, 1)}{(0, 1)}.}
+\item{prob}{Numeric vector of mean proportions in \eqn{[0, 1]}{[0, 1]}.}
 
 \item{s}{Numeric vector of dispersion parameters; positive values give
 overdispersion, negative values underdispersion and 0 the binomial.}
@@ -63,8 +63,8 @@ a parameter of length zero gives \code{NA} with a warning, and a negative or
 missing \code{n} is an error.
 
 An \code{NA} or \code{NaN} argument gives \code{NA}. Parameters outside the space described
-in Details, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give \code{NaN} with
-a warning (\code{NA} for \code{rqbd2}).
+in Details, including a non-integer \code{size}, and probabilities outside
+\eqn{[0, 1]}{[0, 1]}, give \code{NaN} with a warning (\code{NA} for \code{rqbd2}).
 }
 \description{
 Density, distribution function, quantile function and random generation for
@@ -89,7 +89,10 @@ Consul and Famoye (2006, p. 82, Eq. 4.72) with
 For \eqn{n \ge 2}{n >= 2} the functions require
 \eqn{s > -\min(p, q)/n}{s > -min(p, q)/n}, which is sufficient for a
 probability mass function, and return \code{NaN} otherwise. For
-\eqn{n = 1}{n = 1} any finite \code{s} gives the Bernoulli distribution.
+\eqn{n = 1}{n = 1} any finite \code{s} gives the Bernoulli distribution. The
+limits \eqn{p = 0}{p = 0} and \eqn{p = 1}{p = 1}, with
+\eqn{s \ge 0}{s >= 0} for \eqn{n \ge 2}{n >= 2}, are point masses at 0 and at
+\eqn{n}{n}, and \eqn{n = 0}{n = 0} is a point mass at 0.
 }
 
 \subsection{Moments}{

@@ -14,7 +14,9 @@ namespace qpd2 {
 using detail::LinearProdEval;
 using detail::eval_linear_prod;
 using detail::log_choose;
-using detail::log_sum_exp2;
+using detail::log1m_exp;
+using detail::LogSum;
+using detail::CompensatedSum;
 
 struct QPD2Deriv {
   bool valid;
@@ -53,6 +55,26 @@ inline bool check_qpd2_full_domain(int n, double p, double s, double r) noexcept
     if (m_pq + static_cast<double>(n - 1) * s + static_cast<double>(n - 2) * r <= 0.0) return false;
   }
   return true;
+}
+
+// Parameter classes: regular law, point mass at 0 or n (the limits prob = 0 and prob = 1, and
+// size = 0), or outside the parameter space
+enum class LawKind { invalid, regular, at_zero, at_n };
+
+inline LawKind law_kind(int n, double p, double s, double r) noexcept {
+  const double dn = static_cast<double>(n);
+  if (n < 0 || !(p >= 0.0 && p <= 1.0) || !std::isfinite(s) || !std::isfinite(r) ||
+      !std::isfinite(dn * s) || !std::isfinite(dn * r) || !std::isfinite(dn * s + dn * r)) {
+    return LawKind::invalid;
+  }
+  if (n == 0) return LawKind::at_zero;
+  if (p > 0.0 && p < 1.0) return check_qpd2_full_domain(n, p, s, r) ? LawKind::regular : LawKind::invalid;
+  // The conditions of the parameter space with min(p, q) = 0
+  if (n >= 2 && !(s >= 0.0 && r >= 0.0)) {
+    const double nm1 = dn - 1.0;
+    if (dn * s + r <= 0.0 || dn * s + nm1 * r <= 0.0 || 2.0 * s + r <= 0.0) return LawKind::invalid;
+  }
+  return (p == 0.0) ? LawKind::at_zero : LawKind::at_n;
 }
 
 // Scalar log-PMF (boundary indicators I(y >= 1), I(y <= n - 1) enforced)
@@ -211,49 +233,49 @@ inline arma::mat33 qpd2_canonical_fisher_scalar(int n, double p, double s, doubl
   return I;
 }
 
-// Tail-safe CDF via direct log-sum-exp on lower or upper tail
-inline double qpd2_cdf_scalar(double q_real, int n, double p, double s, double r,
-                              bool lower_tail, bool log_p) noexcept {
-  if (!check_qpd2_full_domain(n, p, s, r) || std::isnan(q_real)) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  if (q_real < 0.0) {
-    if (lower_tail) return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
-    return log_p ? 0.0 : 1.0;
-  }
-  if (q_real >= static_cast<double>(n)) {
-    if (lower_tail) return log_p ? 0.0 : 1.0;
-    return log_p ? -std::numeric_limits<double>::infinity() : 0.0;
-  }
-
-  const int qi = static_cast<int>(std::floor(q_real));
-  double log_val = -std::numeric_limits<double>::infinity();
-  if (lower_tail) {
-    for (int k = 0; k <= qi; ++k) {
-      log_val = log_sum_exp2(log_val, qpd2_logpmf_scalar(k, n, p, s, r, false));
-    }
-  } else {
-    // Direct upper-tail log-sum-exp: never computes log(1 - F(q))!
-    for (int k = qi + 1; k <= n; ++k) {
-      log_val = log_sum_exp2(log_val, qpd2_logpmf_scalar(k, n, p, s, r, false));
-    }
-  }
-  if (log_val > 0.0) log_val = 0.0;
-  return log_p ? log_val : std::exp(log_val);
+// log sum_{k=from}^{to} P(Y = k)
+inline double qpd2_log_sum(int from, int to, int n, double p, double s, double r) noexcept {
+  LogSum acc;
+  for (int k = from; k <= to; ++k) acc.add(qpd2_logpmf_scalar(k, n, p, s, r, false));
+  return std::min(acc.value(), 0.0);
 }
 
-// Tail-safe exact discrete quantile inf{x in 0..n : F(x) >= p} with IEEE 754 guard
-inline double qpd2_quantile_scalar(double prob_in, int n, double p, double s, double r,
+// CDF or upper tail, each by direct summation of its own probabilities
+inline double qpd2_cdf_scalar(double q_real, int n, double p, double s, double r,
+                              bool lower_tail, bool log_p) noexcept {
+  const LawKind kind = law_kind(n, p, s, r);
+  if (kind == LawKind::invalid || std::isnan(q_real)) return std::numeric_limits<double>::quiet_NaN();
+  const double qf = detail::floor_quantile(q_real);
+  const bool below = q_real < 0.0 || (kind == LawKind::at_n && qf < static_cast<double>(n));
+  const bool above = !below && (kind != LawKind::regular || qf >= static_cast<double>(n));
+  if (below || above) {
+    const bool one = (above == lower_tail);
+    return log_p ? (one ? 0.0 : -std::numeric_limits<double>::infinity()) : (one ? 1.0 : 0.0);
+  }
+  const int qi = static_cast<int>(qf);
+  double log_val = lower_tail ? qpd2_log_sum(0, qi, n, p, s, r) : qpd2_log_sum(qi + 1, n, n, p, s, r);
+  if (!log_p) return std::exp(log_val);
+  // log(P) for P near 1 is accurate only through the opposite tail
+  if (log_val > -0.01) {
+    log_val = log1m_exp(lower_tail ? qpd2_log_sum(qi + 1, n, n, p, s, r) : qpd2_log_sum(0, qi, n, p, s, r));
+  }
+  return log_val;
+}
+
+// Candidate for the quantile by one pass over the mass function; see qpd2_quantile_scalar
+inline double qpd2_quantile_search(double prob_in, int n, double p, double s, double r,
                                    bool lower_tail, bool log_p) noexcept {
-  if (!check_qpd2_full_domain(n, p, s, r) || std::isnan(prob_in)) {
+  const LawKind kind = law_kind(n, p, s, r);
+  if (kind == LawKind::invalid || std::isnan(prob_in) ||
+      (log_p ? prob_in > 0.0 : (prob_in < 0.0 || prob_in > 1.0))) {
     return std::numeric_limits<double>::quiet_NaN();
   }
+  if (kind == LawKind::at_zero) return 0.0;
+  if (kind == LawKind::at_n) return static_cast<double>(n);
   if (log_p) {
-    if (prob_in > 0.0) return std::numeric_limits<double>::quiet_NaN();
     if (prob_in == -std::numeric_limits<double>::infinity()) return lower_tail ? 0.0 : static_cast<double>(n);
     if (prob_in == 0.0) return lower_tail ? static_cast<double>(n) : 0.0;
   } else {
-    if (prob_in < 0.0 || prob_in > 1.0) return std::numeric_limits<double>::quiet_NaN();
     if (prob_in == 0.0) return lower_tail ? 0.0 : static_cast<double>(n);
     if (prob_in == 1.0) return lower_tail ? static_cast<double>(n) : 0.0;
   }
@@ -261,34 +283,50 @@ inline double qpd2_quantile_scalar(double prob_in, int n, double p, double s, do
   // IEEE 754 round-trip guard: 64 * DBL_EPSILON in log-space
   const double eps_guard = 64.0 * std::numeric_limits<double>::epsilon();
 
+  // log(P) for P near 1 is resolved by its complement, as in qpd2_cdf_scalar
+  double log_in = log_p ? prob_in : std::log(prob_in);
+  if (log_p && log_in > -0.01) {
+    log_in = log1m_exp(log_in);
+    lower_tail = !lower_tail;
+  }
+
   if (lower_tail) {
-    const double target_log = (log_p ? prob_in : std::log(prob_in)) + std::log1p(-eps_guard);
-    double log_cdf = -std::numeric_limits<double>::infinity();
+    const double target_log = log_in + std::log1p(-eps_guard);
+    LogSum cdf;
     for (int k = 0; k <= n; ++k) {
-      log_cdf = log_sum_exp2(log_cdf, qpd2_logpmf_scalar(k, n, p, s, r, false));
-      if (log_cdf >= target_log) return static_cast<double>(k);
+      cdf.add(qpd2_logpmf_scalar(k, n, p, s, r, false));
+      if (cdf.value() >= target_log) return static_cast<double>(k);
     }
     return static_cast<double>(n);
   } else {
     // Upper tail: want smallest x such that S(x) = P(X > x) <= target_s
     // Walk downward from n summing P(X = k) in log-space:
     // S(n) = 0, S(k - 1) = S(k) + P(X = k).
-    const double target_log_s = (log_p ? prob_in : std::log(prob_in)) - std::log1p(-eps_guard);
-    double log_s = -std::numeric_limits<double>::infinity();
+    const double target_log_s = log_in - std::log1p(-eps_guard);
+    LogSum tail;
     for (int k = n; k >= 1; --k) {
-      log_s = log_sum_exp2(log_s, qpd2_logpmf_scalar(k, n, p, s, r, false));
-      if (log_s > target_log_s) return static_cast<double>(k);
+      tail.add(qpd2_logpmf_scalar(k, n, p, s, r, false));
+      if (tail.value() > target_log_s) return static_cast<double>(k);
     }
     return 0.0;
   }
 }
 
+// Quantile inf{x in 0..n : F(x) >= p}, with F as computed by qpd2_cdf_scalar on the same scale
+inline double qpd2_quantile_scalar(double prob_in, int n, double p, double s, double r,
+                                   bool lower_tail, bool log_p) noexcept {
+  const double x = qpd2_quantile_search(prob_in, n, p, s, r, lower_tail, log_p);
+  if (std::isnan(x) || law_kind(n, p, s, r) != LawKind::regular) return x;
+  return detail::refine_quantile(x, prob_in, lower_tail, log_p, static_cast<double>(n), false,
+    [&](double v) { return qpd2_cdf_scalar(v, n, p, s, r, lower_tail, log_p); });
+}
+
 // Ch. 16 Sequential inversion RNG (takes uniform u in [0, 1))
 inline int qpd2_rng_inversion_u(double u, int n, double p, double s, double r) noexcept {
-  double cdf = 0.0;
+  CompensatedSum cdf;
   for (int k = 0; k < n; ++k) {
-    cdf += std::exp(qpd2_logpmf_scalar(k, n, p, s, r, false));
-    if (u <= cdf) return k;
+    cdf.add(std::exp(qpd2_logpmf_scalar(k, n, p, s, r, false)));
+    if (u <= cdf.value()) return k;
   }
   return n;
 }
@@ -309,12 +347,12 @@ struct AliasTable {
     small_idx.reserve(K);
     large_idx.reserve(K);
 
-    double sum_p = 0.0;
+    CompensatedSum sum_p;
     for (int k = 0; k < K; ++k) {
       scaled[k] = std::exp(qpd2_logpmf_scalar(k, n, p, s, r, false));
-      sum_p += scaled[k];
+      sum_p.add(scaled[k]);
     }
-    const double factor = static_cast<double>(K) / sum_p;
+    const double factor = static_cast<double>(K) / sum_p.value();
     for (int k = 0; k < K; ++k) {
       scaled[k] *= factor;
       if (scaled[k] < 1.0) small_idx.push_back(k);

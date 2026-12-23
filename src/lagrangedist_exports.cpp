@@ -1,6 +1,10 @@
 // [[Rcpp::depends(RcppArmadillo)]]
 #include <RcppArmadillo.h>
 #include <lagrangedist.h>
+#include <array>
+#include <map>
+#include <numeric>
+#include <vector>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -21,6 +25,17 @@ static inline uint64_t draw_master_seed() {
 static inline IntegerVector na_draws(int n_draws) {
   Rf_warning("NAs produced");
   return IntegerVector(n_draws, NA_INTEGER);
+}
+
+// Warning of base R densities, naming the first non-integer value
+static inline void warn_nonint(const NumericVector& x, bool found) {
+  if (!found) return;
+  for (R_xlen_t i = 0; i < x.size(); ++i) {
+    if (detail::is_nonint(x[i])) {
+      Rf_warning("non-integer x = %f", x[i]);
+      return;
+    }
+  }
 }
 
 // =============================================================================
@@ -63,26 +78,32 @@ NumericVector dqpd2_cpp(const NumericVector& x,
       pout[i] = NA_REAL;
       continue;
     }
-    if (!qpd2::check_qpd2_full_domain(ni, pi, si, ri)) {
+    const qpd2::LawKind kind = qpd2::law_kind(ni, pi, si, ri);
+    if (kind == qpd2::LawKind::invalid) {
       pout[i] = R_NaN;
       nan_domain_flag = 1;
       continue;
     }
-    if (xi < 0.0 || xi > static_cast<double>(ni)) {
-      pout[i] = log_p ? R_NegInf : 0.0;
-      continue;
-    }
-    const double rx = std::round(xi);
-    if (std::abs(xi - rx) > 1e-7 * std::max(1.0, std::abs(xi))) {
+    if (detail::is_nonint(xi)) {
       non_int_flag = 1;
       pout[i] = log_p ? R_NegInf : 0.0;
       continue;
     }
-    const double lp = qpd2::qpd2_logpmf_scalar(static_cast<int>(rx), ni, pi, si, ri, false);
+    const double rx = std::nearbyint(xi);
+    if (xi < 0.0 || rx > static_cast<double>(ni)) {
+      pout[i] = log_p ? R_NegInf : 0.0;
+      continue;
+    }
+    double lp;
+    if (kind == qpd2::LawKind::regular) {
+      lp = qpd2::qpd2_logpmf_scalar(static_cast<int>(rx), ni, pi, si, ri, false);
+    } else {
+      lp = (rx == (kind == qpd2::LawKind::at_zero ? 0.0 : static_cast<double>(ni))) ? 0.0 : R_NegInf;
+    }
     pout[i] = log_p ? lp : std::exp(lp);
   }
 
-  if (non_int_flag) Rf_warning("non-integer x in dqpd2/dqbd2");
+  warn_nonint(x, non_int_flag);
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
   return out;
 }
@@ -117,12 +138,8 @@ NumericVector pqpd2_cpp(const NumericVector& q,
       pout[i] = NA_REAL;
       continue;
     }
-    if (!qpd2::check_qpd2_full_domain(psz[i], pp[i], ps[i], pr[i])) {
-      pout[i] = R_NaN;
-      nan_domain_flag = 1;
-      continue;
-    }
     pout[i] = qpd2::qpd2_cdf_scalar(pq[i], psz[i], pp[i], ps[i], pr[i], lower_tail, log_p);
+    if (std::isnan(pout[i])) nan_domain_flag = 1;
   }
 
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
@@ -181,33 +198,54 @@ IntegerVector rqpd2_cpp(int n_draws,
   if (n_draws == 0) return out;
   if (size.size() == 0 || prob.size() == 0 || s.size() == 0 || r.size() == 0) return na_draws(n_draws);
 
-  const bool is_scalar = (size.size() == 1 && prob.size() == 1 && s.size() == 1 && r.size() == 1);
-  const bool use_alias = (method_code == 2) || (method_code == 0 && is_scalar && n_draws >= 100);
+  const R_xlen_t ns = size.size(), np = prob.size(), n_s = s.size(), nr = r.size();
+  const bool is_scalar = (ns == 1 && np == 1 && n_s == 1 && nr == 1);
 
-  if (use_alias && is_scalar) {
-    const int ni = size[0];
-    const double pi = prob[0];
-    const double si = s[0];
-    const double ri = r[0];
-    if (ni == NA_INTEGER || ISNAN(pi) || ISNAN(si) || ISNAN(ri) || !qpd2::check_qpd2_full_domain(ni, pi, si, ri)) {
-      Rf_warning("NAs produced (invalid QPD-II/QBD-II parameters)");
-      std::fill(out.begin(), out.end(), NA_INTEGER);
-      return out;
+  if (method_code == 2 || (method_code == 0 && is_scalar && n_draws >= 100)) {
+    // One alias table per distinct parameter set, built for the draws that use it
+    std::map<std::array<double, 4>, std::vector<int>> sets;
+    if (is_scalar) {
+      std::vector<int>& all = sets[{double(size[0]), prob[0], s[0], r[0]}];
+      all.resize(n_draws);
+      std::iota(all.begin(), all.end(), 0);
     }
-    qpd2::AliasTable tbl;
-    tbl.build(ni, pi, si, ri);
+    int na_flag = 0;
+    for (int i = 0; i < n_draws && !is_scalar; ++i) {
+      const int ni = size[i % ns];
+      const double pi = prob[i % np], si = s[i % n_s], ri = r[i % nr];
+      // NaN breaks the ordering of the keys
+      if (ni == NA_INTEGER || ISNAN(pi) || ISNAN(si) || ISNAN(ri)) {
+        out[i] = NA_INTEGER;
+        na_flag = 1;
+      } else {
+        sets[{double(ni), pi, si, ri}].push_back(i);
+      }
+    }
     NumericVector u1 = Rcpp::runif(n_draws);
     NumericVector u2 = Rcpp::runif(n_draws);
     const double* pu1 = u1.begin();
     const double* pu2 = u2.begin();
     int* pout = out.begin();
-
-    #ifdef _OPENMP
-    #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) if(n_threads > 1 && n_draws > 2048)
-    #endif
-    for (int i = 0; i < n_draws; ++i) {
-      pout[i] = tbl.draw(pu1[i], pu2[i]);
+    for (const auto& set : sets) {
+      const int ni = (is_scalar && size[0] == NA_INTEGER) ? -1 : static_cast<int>(set.first[0]);
+      const double pi = set.first[1], si = set.first[2], ri = set.first[3];
+      const std::vector<int>& idx = set.second;
+      const int m = static_cast<int>(idx.size());
+      const qpd2::LawKind kind = qpd2::law_kind(ni, pi, si, ri);
+      if (kind != qpd2::LawKind::regular) {
+        const int v = (kind == qpd2::LawKind::at_zero) ? 0 : (kind == qpd2::LawKind::at_n) ? ni : NA_INTEGER;
+        for (int i : idx) pout[i] = v;
+        if (kind == qpd2::LawKind::invalid) na_flag = 1;
+        continue;
+      }
+      qpd2::AliasTable tbl;
+      tbl.build(ni, pi, si, ri);
+      #ifdef _OPENMP
+      #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) if(n_threads > 1 && m > 2048)
+      #endif
+      for (int k = 0; k < m; ++k) pout[idx[k]] = tbl.draw(pu1[idx[k]], pu2[idx[k]]);
     }
+    if (na_flag) Rf_warning("NAs produced");
     return out;
   }
 
@@ -218,7 +256,6 @@ IntegerVector rqpd2_cpp(int n_draws,
   const double* pp = prob.begin();
   const double* ps = s.begin();
   const double* pr = r.begin();
-  const R_xlen_t ns = size.size(), np = prob.size(), n_s = s.size(), nr = r.size();
   int* pout = out.begin();
   int na_flag = 0;
 
@@ -230,12 +267,16 @@ IntegerVector rqpd2_cpp(int n_draws,
     const double pi = pp[i % np];
     const double si = ps[i % n_s];
     const double ri = pr[i % nr];
-    if (ni == NA_INTEGER || ISNAN(pi) || ISNAN(si) || ISNAN(ri) || !qpd2::check_qpd2_full_domain(ni, pi, si, ri)) {
+    const qpd2::LawKind kind = (ni == NA_INTEGER || ISNAN(pi) || ISNAN(si) || ISNAN(ri))
+      ? qpd2::LawKind::invalid : qpd2::law_kind(ni, pi, si, ri);
+    if (kind == qpd2::LawKind::invalid) {
       pout[i] = NA_INTEGER;
       na_flag = 1;
-      continue;
+    } else if (kind == qpd2::LawKind::regular) {
+      pout[i] = qpd2::qpd2_rng_inversion_u(pu[i], ni, pi, si, ri);
+    } else {
+      pout[i] = (kind == qpd2::LawKind::at_zero) ? 0 : ni;
     }
-    pout[i] = qpd2::qpd2_rng_inversion_u(pu[i], ni, pi, si, ri);
   }
 
   if (na_flag) Rf_warning("NAs produced");
@@ -245,6 +286,30 @@ IntegerVector rqpd2_cpp(int n_draws,
 // =============================================================================
 // LKD & ZILKD Vectorized C++ Exports
 // =============================================================================
+
+// TRUE if any of the first m recycled elements has parameters for which the untruncated mass function
+// is not a probability distribution. Elements with a missing a or pi are missing results and do not count.
+// [[Rcpp::export(rng = false)]]
+bool lkd_outside_domain_cpp(double m, const NumericVector& a, const NumericVector& mu, const NumericVector& phi,
+                            const NumericVector& beta, const NumericVector& pi) {
+  const R_xlen_t len = static_cast<R_xlen_t>(m);
+  const R_xlen_t na = a.size(), nm = mu.size(), nf = phi.size(), nb = beta.size(), np = pi.size();
+  const auto outside = [&](R_xlen_t i) {
+    const double mui = mu[i % nm], phii = phi[i % nf], betai = beta[i % nb];
+    // Missing, invalid and point-mass cases have their own results
+    if (!lkd::valid_params(mui, phii, betai) || lkd::is_point_mass(mui, phii)) return false;
+    const double w = std::sqrt((1.0 - betai) / phii);
+    return lkd::xmax_support(mui * w, 1.0 - betai - w, betai) >= 0;
+  };
+  // Scalar parameters are checked once
+  const bool scalar = nm == 1 && nf == 1 && nb == 1;
+  if (scalar && !outside(0)) return false;
+  for (R_xlen_t i = 0; i < len; ++i) {
+    if ((na > 0 && ISNAN(a[i % na])) || (np > 0 && ISNAN(pi[i % np]))) continue;
+    if (scalar || outside(i)) return true;
+  }
+  return false;
+}
 
 // [[Rcpp::export]]
 NumericVector dlkd_cpp(const NumericVector& x,
@@ -282,23 +347,25 @@ NumericVector dlkd_cpp(const NumericVector& x,
       pout[i] = NA_REAL;
       continue;
     }
-    if (mui <= 0.0 || phii <= 0.0 || betai >= 1.0) {
+    if (!lkd::valid_params(mui, phii, betai)) {
       pout[i] = R_NaN;
       nan_domain_flag = 1;
+      continue;
+    }
+    if (detail::is_nonint(xi)) {
+      non_int_flag = 1;
+      pout[i] = log_p ? R_NegInf : 0.0;
       continue;
     }
     if (xi < 0.0) {
       pout[i] = log_p ? R_NegInf : 0.0;
       continue;
     }
-    const double rx = std::round(xi);
-    if (std::abs(xi - rx) > 1e-7 * std::max(1.0, std::abs(xi))) {
-      non_int_flag = 1;
-      pout[i] = log_p ? R_NegInf : 0.0;
-      continue;
-    }
+    const double rx = std::nearbyint(xi);
     double lp;
-    if (rx > lkd::kMaxCount) { // counts are stored as int
+    if (lkd::is_point_mass(mui, phii)) {
+      lp = (rx == 0.0) ? 0.0 : R_NegInf;
+    } else if (rx > lkd::kMaxCount) { // counts are stored as int
       lp = std::log(lkd::prob_beyond_range(mui, phii, betai, truncate, t_cap));
     } else if (truncate) {
       lp = lkd::eval_trunc_orth(static_cast<int>(rx), mui, phii, betai, 0, t_cap).ll_trunc;
@@ -309,7 +376,7 @@ NumericVector dlkd_cpp(const NumericVector& x,
     pout[i] = log_p ? lp : std::exp(lp);
   }
 
-  if (non_int_flag) Rf_warning("non-integer x in dlkd");
+  warn_nonint(x, non_int_flag);
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid LKD parameters)");
   if (nan_flag) Rf_warning("NaNs produced");
   return out;
@@ -421,7 +488,7 @@ IntegerVector rlkd_cpp(int n_draws,
     const double mui = pmu[i % nmu];
     const double phii = pphi[i % nphi];
     const double betai = pbeta[i % nbeta];
-    if (ISNAN(mui) || ISNAN(phii) || ISNAN(betai) || mui <= 0.0 || phii <= 0.0 || betai >= 1.0) {
+    if (ISNAN(mui) || ISNAN(phii) || ISNAN(betai) || !lkd::valid_params(mui, phii, betai)) {
       pout[i] = NA_INTEGER;
       na_flag = 1;
       continue;
@@ -430,9 +497,11 @@ IntegerVector rlkd_cpp(int n_draws,
     uint64_t seed_i = master_seed + static_cast<uint64_t>(i) * 0x9e3779b97f4a7c15ULL;
     std::mt19937_64 rng(detail::splitmix64(seed_i));
 
-    if (method_code == 2) {
+    if (lkd::is_point_mass(mui, phii)) {
+      pout[i] = 0;
+    } else if (method_code == 2 && lkd::branching_applies(phii, betai, truncate, t_cap)) {
       pout[i] = lkd::rlkd_branching(mui, phii, betai, rng);
-    } else if (method_code == 1) {
+    } else if (method_code != 0) { // inversion, also where the branching process has another law
       pout[i] = lkd::rlkd_inversion(mui, phii, betai, truncate, t_cap, rng);
     } else {
       pout[i] = lkd::rlkd_auto(mui, phii, betai, truncate, t_cap, rng);
@@ -479,28 +548,28 @@ NumericVector dzilkd_cpp(const NumericVector& x,
       pout[i] = NA_REAL;
       continue;
     }
-    if (pmu[i] <= 0.0 || pphi[i] <= 0.0 || pbeta[i] >= 1.0 || ppi[i] < 0.0 || ppi[i] > 1.0) {
+    if (!lkd::valid_params(pmu[i], pphi[i], pbeta[i]) || ppi[i] < 0.0 || ppi[i] > 1.0) {
       pout[i] = R_NaN;
       nan_flag = 1;
+      continue;
+    }
+    if (detail::is_nonint(xi)) {
+      non_int_flag = 1;
+      pout[i] = log_p ? R_NegInf : 0.0;
       continue;
     }
     if (xi < 0.0) {
       pout[i] = log_p ? R_NegInf : 0.0;
       continue;
     }
-    const double rx = std::round(xi);
-    if (std::abs(xi - rx) > 1e-7 * std::max(1.0, std::abs(xi))) {
-      non_int_flag = 1;
-      pout[i] = log_p ? R_NegInf : 0.0;
-      continue;
-    }
-    const double lp = (rx > lkd::kMaxCount) // counts are stored as int
+    const double rx = std::nearbyint(xi);
+    const double lp = (rx > lkd::kMaxCount && !lkd::is_point_mass(pmu[i], pphi[i])) // counts are stored as int
       ? std::log1p(-ppi[i]) + std::log(lkd::prob_beyond_range(pmu[i], pphi[i], pbeta[i], truncate, t_cap))
-      : lkd::zilkd_logpmf_scalar(static_cast<int>(rx), pmu[i], pphi[i], pbeta[i], ppi[i], truncate, t_cap);
+      : lkd::zilkd_logpmf_scalar(static_cast<int>(std::min(rx, double(lkd::kMaxCount))), pmu[i], pphi[i], pbeta[i], ppi[i], truncate, t_cap);
     if (std::isnan(lp)) range_flag = 1;
     pout[i] = log_p ? lp : std::exp(lp);
   }
-  if (non_int_flag) Rf_warning("non-integer x in dzilkd");
+  warn_nonint(x, non_int_flag);
   if (nan_flag) Rf_warning("NaNs produced (invalid ZILKD parameters)");
   if (range_flag) Rf_warning("NaNs produced");
   return out;
@@ -601,7 +670,7 @@ IntegerVector rzilkd_cpp(int n_draws,
     const double betai = pbeta[i % nbeta];
     const double pii = ppi[i % npi];
     if (ISNAN(mui) || ISNAN(phii) || ISNAN(betai) || ISNAN(pii) ||
-        mui <= 0.0 || phii <= 0.0 || betai >= 1.0 || pii < 0.0 || pii > 1.0) {
+        !lkd::valid_params(mui, phii, betai) || pii < 0.0 || pii > 1.0) {
       pout[i] = NA_INTEGER;
       na_flag = 1;
       continue;

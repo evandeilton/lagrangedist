@@ -24,7 +24,8 @@
 #' and \eqn{r = c/(a + b)}{r = c/(a + b)}.
 #'
 #' ## Parameter space
-#' The parameters satisfy \eqn{n \ge 1}{n >= 1} and \eqn{0 < p < 1}{0 < p < 1}.
+#' The parameters satisfy \eqn{n \ge 1}{n >= 1} and \eqn{0 < p < 1}{0 < p < 1},
+#' apart from the limits given below.
 #' For \eqn{n = 1}{n = 1} the distribution is Bernoulli for any
 #' \eqn{(s, r)}{(s, r)}. For \eqn{n \ge 2}{n >= 2}, a sufficient condition for
 #' all factors above to be positive, and hence for a probability mass function,
@@ -34,7 +35,11 @@
 #' \deqn{m + n s + r > 0, \quad m + n s + (n - 1) r > 0, \quad
 #'   m + 2 s + r > 0.}{m + n s + r > 0,  m + n s + (n - 1) r > 0,  m + 2 s + r > 0.}
 #' The functions accept the parameters that satisfy these conditions and return
-#' `NaN` for all others.
+#' `NaN` for all others. The limits \eqn{p = 0}{p = 0} and \eqn{p = 1}{p = 1},
+#' under the same conditions with \eqn{m = 0}{m = 0}, are point masses at 0 and
+#' at \eqn{n}{n}, and \eqn{n = 0}{n = 0} is a point mass at 0, as for the
+#' binomial distribution. The conditions on \eqn{(s, r)}{(s, r)} are strict:
+#' their boundary and infinite values are not accepted.
 #'
 #' ## Moments
 #' The mean is \eqn{E(Y) = n p}{E(Y) = n p} for all admissible
@@ -67,36 +72,38 @@
 #' restricting the sign of \eqn{r}{r}.
 #'
 #' @section Numerical evaluation:
-#' Probabilities are computed on the log scale. `pqpd2` adds, with the
-#' log-sum-exp operation, the probabilities of the requested tail, so that an
-#' upper tail is not obtained as `1 - F(q)`. `qqpd2` returns the smallest
+#' Probabilities are computed on the log scale. `pqpd2` adds the probabilities
+#' of the requested tail, scaled by the largest one and with compensated
+#' summation, so that an upper tail is not obtained as `1 - F(q)`; the
+#' logarithm of a probability near 1 is computed from the opposite tail.
+#' `qqpd2` returns the smallest
 #' integer \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a relative
-#' tolerance of 64 machine epsilons. `pqpd2` rounds `q` down without
-#' tolerance, so that a value just below an integer, such as `2.9999999999`, is
-#' treated as the integer below. A non-integer `size` is truncated to an
-#' integer without a warning (2.7 is used as 2). Both functions add at most `size + 1`
-#' probabilities per value.
+#' tolerance of 64 machine epsilons, where \eqn{F}{F} is evaluated by `pqpd2` with
+#' the same `lower.tail` and `log.p`. As in base R, `pqpd2` uses
+#' `floor(q + 1e-7)`, so that a value just below an integer, such as
+#' `2.9999999999`, is treated as that integer. Both functions add at most
+#' `size + 1` probabilities per value.
 #'
 #' @section Random generation:
 #' `rqpd2` uses uniform numbers from the R random number generator, so results
 #' are reproducible with [base::set.seed()] and do not depend on `n.threads`.
 #' `method = "inversion"` searches the cumulative probabilities (Consul and
 #' Famoye, 2006, pp. 317-318) with one uniform number per draw.
-#' `method = "alias"` builds the table of Walker (1977) once and uses two
-#' uniform numbers per draw; it requires scalar `size`, `prob`, `s` and `r`,
-#' and inversion is used otherwise. `method = "auto"` selects the alias method
-#' for scalar parameters and `n >= 100`, and inversion otherwise, so the two
+#' `method = "alias"` builds one table of Walker (1977) for each distinct set of
+#' `size`, `prob`, `s` and `r` and uses two uniform numbers per draw; it is
+#' efficient when each set is used for many draws. `method = "auto"` selects
+#' the alias method for scalar parameters and `n >= 100`, and inversion otherwise, so the two
 #' cases give different random streams.
 #'
 #' @param x,q Numeric vector of quantiles. The density gives probability zero,
 #'   with a warning, to non-integer `x`; the distribution function rounds `q`
-#'   down.
+#'   down, as `floor(q + 1e-7)`.
 #' @param p Numeric vector of probabilities.
 #' @param n Number of observations. If `length(n) > 1`, the length is taken to
 #'   be the number required.
-#' @param size Vector of positive integers, the numbers of trials; converted
-#'   with [as.integer][base::as.integer].
-#' @param prob Numeric vector of mean proportions in \eqn{(0, 1)}{(0, 1)}.
+#' @param size Vector of non-negative integers, the numbers of trials. A
+#'   non-integer value gives `NaN` with a warning, as in [stats::dbinom()].
+#' @param prob Numeric vector of mean proportions in \eqn{[0, 1]}{[0, 1]}.
 #' @param s Numeric vector of dispersion parameters associated with the
 #'   quasi-binomial (Abel) component; 0 removes it.
 #' @param r Numeric vector of dispersion parameters associated with the urn
@@ -120,8 +127,8 @@
 #' missing `n` is an error.
 #'
 #' An `NA` or `NaN` argument gives `NA`. Parameters outside the space described
-#' in Details, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give `NaN` with
-#' a warning (`NA` for `rqpd2`).
+#' in Details, including a non-integer `size`, and probabilities outside
+#' \eqn{[0, 1]}{[0, 1]}, give `NaN` with a warning (`NA` for `rqpd2`).
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
@@ -224,7 +231,10 @@ NULL
 #' For \eqn{n \ge 2}{n >= 2} the functions require
 #' \eqn{s > -\min(p, q)/n}{s > -min(p, q)/n}, which is sufficient for a
 #' probability mass function, and return `NaN` otherwise. For
-#' \eqn{n = 1}{n = 1} any finite `s` gives the Bernoulli distribution.
+#' \eqn{n = 1}{n = 1} any finite `s` gives the Bernoulli distribution. The
+#' limits \eqn{p = 0}{p = 0} and \eqn{p = 1}{p = 1}, with
+#' \eqn{s \ge 0}{s >= 0} for \eqn{n \ge 2}{n >= 2}, are point masses at 0 and at
+#' \eqn{n}{n}, and \eqn{n = 0}{n = 0} is a point mass at 0.
 #'
 #' ## Moments
 #' The mean is \eqn{E(Y) = n p}{E(Y) = n p} for all admissible \eqn{s}{s}
@@ -261,8 +271,8 @@ NULL
 #' missing `n` is an error.
 #'
 #' An `NA` or `NaN` argument gives `NA`. Parameters outside the space described
-#' in Details, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give `NaN` with
-#' a warning (`NA` for `rqbd2`).
+#' in Details, including a non-integer `size`, and probabilities outside
+#' \eqn{[0, 1]}{[0, 1]}, give `NaN` with a warning (`NA` for `rqbd2`).
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
@@ -316,17 +326,31 @@ NULL
 #' @name qbd2
 NULL
 
+# Number of trials as an integer. Non-integer (tolerance of stats::dbinom), negative and too large
+# values map to -1, for which the compiled code returns NaN with a warning; NA is kept.
+.int_size <- function(size) {
+  if (is.integer(size)) return(size)
+  size <- as.double(size)
+  n <- round(size)
+  if (isTRUE(all(size == n & n >= 0 & n <= .Machine$integer.max))) return(as.integer(n))
+  bad <- abs(size - n) > 1e-9 * pmax(1, abs(size)) | n < 0 | n > .Machine$integer.max
+  n[is.infinite(size) | (!is.na(bad) & bad)] <- -1
+  as.integer(n)
+}
+
+# All arguments at their common length m (0 if any has length 0)
 .recycle_qpd2 <- function(a, size, prob, s, r) {
   lens <- c(length(a), length(size), length(prob), length(s), length(r))
-  if (any(lens == 0L)) {
-    return(list(m = 0L, a = numeric(0), size = integer(0),
-                prob = numeric(0), s = numeric(0), r = numeric(0)))
-  }
+  if (min(lens) == 0L) return(list(m = 0L))
   m <- max(lens)
+  if (m == 1L) {
+    return(list(m = 1L, a = as.double(a), size = .int_size(size), prob = as.double(prob),
+                s = as.double(s), r = as.double(r)))
+  }
   list(
     m = m,
     a = rep_len(as.double(a), m),
-    size = rep_len(as.integer(size), m),
+    size = rep_len(.int_size(size), m),
     prob = rep_len(as.double(prob), m),
     s = rep_len(as.double(s), m),
     r = rep_len(as.double(r), m)
@@ -339,7 +363,7 @@ dqpd2 <- function(x, size, prob, s = 0, r = 0, log = FALSE, n.threads = 1L) {
   rc <- .recycle_qpd2(x, size, prob, s, r)
   if (rc$m == 0L) return(numeric(0))
   dqpd2_cpp(rc$a, rc$size, rc$prob, rc$s, rc$r,
-            log_p = isTRUE(log), n_threads = as.integer(n.threads))
+            log_p = .as_flag(log, "log"), n_threads = as.integer(n.threads))
 }
 
 #' @rdname qpd2
@@ -349,7 +373,7 @@ pqpd2 <- function(q, size, prob, s = 0, r = 0, lower.tail = TRUE, log.p = FALSE,
   rc <- .recycle_qpd2(q, size, prob, s, r)
   if (rc$m == 0L) return(numeric(0))
   pqpd2_cpp(rc$a, rc$size, rc$prob, rc$s, rc$r,
-            lower_tail = isTRUE(lower.tail), log_p = isTRUE(log.p),
+            lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
             n_threads = as.integer(n.threads))
 }
 
@@ -360,7 +384,7 @@ qqpd2 <- function(p, size, prob, s = 0, r = 0, lower.tail = TRUE, log.p = FALSE,
   rc <- .recycle_qpd2(p, size, prob, s, r)
   if (rc$m == 0L) return(numeric(0))
   qqpd2_cpp(rc$a, rc$size, rc$prob, rc$s, rc$r,
-            lower_tail = isTRUE(lower.tail), log_p = isTRUE(log.p),
+            lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
             n_threads = as.integer(n.threads))
 }
 
@@ -374,7 +398,7 @@ rqpd2 <- function(n, size, prob, s = 0, r = 0,
   if (n == 0L) return(integer(0))
   method <- match.arg(method)
   mcode <- switch(method, auto = 0L, inversion = 1L, alias = 2L)
-  rqpd2_cpp(n, as.integer(size), as.double(prob), as.double(s), as.double(r),
+  rqpd2_cpp(n, .int_size(size), as.double(prob), as.double(s), as.double(r),
             method_code = mcode, n_threads = as.integer(n.threads))
 }
 

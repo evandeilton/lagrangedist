@@ -17,6 +17,10 @@ rqpd2_cpp <- function(n_draws, size, prob, s, r, method_code = 0L, n_threads = 1
     .Call(`_lagrangedist_rqpd2_cpp`, n_draws, size, prob, s, r, method_code, n_threads)
 }
 
+lkd_outside_domain_cpp <- function(m, a, mu, phi, beta, pi) {
+    .Call(`_lagrangedist_lkd_outside_domain_cpp`, m, a, mu, phi, beta, pi)
+}
+
 dlkd_cpp <- function(x, mu, phi, beta, log_p = FALSE, truncate = FALSE, t_cap = -1L, n_threads = 1L) {
     .Call(`_lagrangedist_dlkd_cpp`, x, mu, phi, beta, log_p, truncate, t_cap, n_threads)
 }

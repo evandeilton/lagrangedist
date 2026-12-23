@@ -61,21 +61,21 @@ rlkd(
 \arguments{
 \item{x, q}{Numeric vector of quantiles. \code{dlkd} and \code{dzilkd} give probability
 zero, with a warning, to non-integer \code{x}; \code{plkd} and \code{pzilkd} round \code{q}
-down.}
+down, as \code{floor(q + 1e-7)}.}
 
-\item{mu}{Numeric vector of positive mean parameters.}
+\item{mu}{Numeric vector of non-negative mean parameters.}
 
 \item{phi}{Numeric vector of positive dispersion indices,
-\eqn{\mathrm{Var}(Y)/\mu}{Var(Y)/mu} on the non-truncated domain.
-Ignored if \code{b} is given.}
+\eqn{\mathrm{Var}(Y)/\mu}{Var(Y)/mu} on the non-truncated domain; \code{Inf} is
+allowed. Ignored if \code{b} is given.}
 
 \item{beta}{Numeric vector of shape parameters, \code{beta < 1}.}
 
 \item{b}{Optional numeric vector of Lagrangian parameters with
 \code{b + beta < 1}, used instead of \code{phi}. It is convenient when the model is
 stated in the Lagrangian parameters; for example, \code{b = 0} with
-\verb{0 < beta < 1} gives the NB1 distribution. If \code{b} is given, the lengths of
-\code{b} and \code{beta} must be equal or one a multiple of the other.}
+\verb{0 < beta < 1} gives the NB1 distribution. It is recycled
+like the other parameters.}
 
 \item{log, log.p}{Logical; if \code{TRUE}, probabilities are given as logarithms.}
 
@@ -106,16 +106,15 @@ largest of the lengths of the first argument and of the parameters (\code{mu},
 any of them has length zero. \code{dlkd} gives the (log) mass, \code{plkd} the (log)
 cumulative or upper tail probability, and \code{qlkd} the quantile, which for
 probability one with \code{lower.tail = TRUE} (zero with \code{lower.tail = FALSE})
-is \code{Inf}, or the truncation point when the distribution is truncated. \code{rlkd} returns an integer vector of length \code{n}, with the
-parameters recycled to length \code{n}; a parameter of length zero gives \code{NA}
+is \code{Inf}, the truncation point when the distribution is truncated, or 0 for
+a point mass at zero. \code{rlkd} returns an integer vector of length \code{n}, with
+the parameters recycled to length \code{n}; a parameter of length zero gives \code{NA}
 with a warning, and a negative or missing \code{n} is an error.
 
-An \code{NA} or \code{NaN} argument gives \code{NA}. Invalid parameters (\code{mu <= 0},
-\code{phi <= 0}, \code{beta >= 1}) and probabilities outside \eqn{[0, 1]}{[0, 1]} give
-\code{NaN} with a warning (\code{NA} for \code{rlkd}). Infinite \code{mu} or \code{phi} and
-\code{beta = -Inf} are not valid values but are not always rejected: the result
-is \code{NaN}, \code{NA} or a degenerate value. If \code{b} is given, \code{beta >= 1} or
-\code{b + beta >= 1} gives \code{NA}.
+An \code{NA} or \code{NaN} argument gives \code{NA}. Invalid parameters (\code{mu < 0},
+\code{mu = Inf}, \code{phi <= 0}, \code{beta >= 1}, \code{beta = -Inf}, or \code{b + beta >= 1} if \code{b}
+is given) and probabilities outside \eqn{[0, 1]}{[0, 1]} give \code{NaN} with a
+warning (\code{NA} for \code{rlkd}).
 }
 \description{
 Density, distribution function, quantile function and random generation for
@@ -138,7 +137,7 @@ where empty products equal 1, \eqn{\psi(\beta) = \log(1 - \beta)/\beta}{psi(beta
 and \eqn{\psi(0) = -1}{psi(0) = -1}. The functions use
 \deqn{w = \sqrt{(1 - \beta)/\phi}, \quad a = \mu w, \quad
   b = 1 - \beta - w,}{w = sqrt((1 - beta)/phi), a = mu w, b = 1 - beta - w,}
-with \eqn{\mu > 0}{mu > 0}, \eqn{\phi > 0}{phi > 0} and
+with \eqn{\mu \ge 0}{mu >= 0}, \eqn{\phi > 0}{phi > 0} and
 \eqn{\beta < 1}{beta < 1}.
 }
 
@@ -175,6 +174,12 @@ second parameter \eqn{1 + b/\beta}{1 + b/beta} (Consul and Famoye,
 \item \eqn{\mu = n\theta}{mu = n theta}, \eqn{\phi = 1 - \theta}{phi = 1 - theta},
 \eqn{\beta = \theta}{beta = theta} with integer \eqn{n}{n}: the binomial
 \eqn{(n, \theta)}{(n, theta)} distribution, whose support is finite.
+\item \eqn{\mu = 0}{mu = 0} or \eqn{\phi = \infty}{phi = Inf}: a point mass at
+zero. In both cases \eqn{a = \mu w \to 0}{a = mu w -> 0}, so that
+\eqn{P(0) = \exp\{a \psi(\beta)\} \to 1}{P(0) = exp(a psi(beta)) -> 1}. For
+\eqn{\phi \to \infty}{phi -> Inf} with \eqn{\mu}{mu} fixed,
+\eqn{P(Y > 0)}{P(Y > 0)} decreases as \eqn{\phi^{-1/2}}{phi^(-1/2)}, and the
+mean of the limit is 0, not \eqn{\mu}{mu}.
 }
 }
 
@@ -222,25 +227,38 @@ With \code{truncate = FALSE} (the default) and
 product formula where all its factors are positive and 0 elsewhere. These
 values are in general \strong{not} a normalized probability mass function, and
 the results of \code{plkd}, \code{qlkd} and \code{rlkd} do not then describe a probability
-distribution. Use \code{truncate = TRUE} in this region.
+distribution. Each function gives one warning per call in this case. Use
+\code{truncate = TRUE} in this region.
 }
 
 \section{Numerical evaluation}{
 
-Probabilities are computed on the log scale. The product in the mass
-function is evaluated through log-gamma functions, an Euler-Maclaurin
-expansion or direct summation, depending on its length and sign pattern, and
-\eqn{\psi(\beta)}{psi(beta)} through its Taylor series near
-\eqn{\beta = 0}{beta = 0}. \code{plkd} adds probabilities with the
-log-sum-exp operation and stops when a bound on the remaining tail is
-negligible; for \code{lower.tail = FALSE} and \code{floor(q) >= mu} the upper tail is summed
-directly, without forming \code{1 - F(q)}. \code{qlkd} returns the smallest integer
-\eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a relative tolerance of
-64 machine epsilons. \code{plkd} rounds \code{q} down without tolerance, so that a
-value just below an integer, such as \code{2.9999999999}, is treated as the
-integer below. Counts are handled as integers: when a result depends
-on counts above \code{.Machine$integer.max}, or needs a sum too long to
-evaluate, it is \code{NaN} (\code{NA} for \code{rlkd}) with a warning.
+Probabilities are computed on the log scale. The product in the mass function
+is evaluated through log-gamma functions, an Euler-Maclaurin expansion or
+direct summation, depending on its length and sign pattern, and
+\eqn{\psi(\beta)}{psi(beta)} through its Taylor series near \eqn{\beta =
+0}{beta = 0}. \code{plkd} adds probabilities scaled by the largest one, with
+compensated summation, and stops when a bound on the remaining tail is
+negligible. A small upper tail is summed directly, or obtained as \eqn{\{1 -
+P(0)\} - \sum_{k=1}^{q} P(k)}{(1 - P(0)) - sum_{k=1}^q P(k)} when that
+subtraction is accurate, and the logarithm of a probability near 1 is
+computed from the opposite tail. Relative accuracy is then that of the mass
+function, whose logarithm has an error of a few units in the last place of
+its largest term. It is lower for a logarithm near 0 when \eqn{\phi}{phi} is
+of the order of 1000 or more and the upper sum would need more than about 1e5
+terms. A lower-tail logarithm close to zero is computed from the upper tail,
+which takes more terms, and more time, for a heavy tail. \code{qlkd} returns the
+smallest integer \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a
+relative tolerance of 64 machine epsilons, where \eqn{F}{F} is evaluated by
+\code{plkd} with the same \code{lower.tail} and \code{log.p}; it therefore inverts \code{plkd} at
+every \code{q} where the computed probability differs from that at \code{q - 1} by more
+than rounding error. For \code{mu >= 1000} and a lower-tail \code{p} above 0.99 that
+\code{plkd} does not attain, the upper tail, which is more accurate there,
+determines the quantile. As in base R, \code{plkd} uses \code{floor(q + 1e-7)}, so that
+a value just below an integer, such as \code{2.9999999999}, is treated as that
+integer. Counts are handled as integers: when a result depends on counts
+above \code{.Machine$integer.max}, or needs a sum too long to evaluate, it is
+\code{NaN} (\code{NA} for \code{rlkd}) with a warning.
 }
 
 \section{Random generation}{
@@ -255,11 +273,11 @@ may differ between compilers and platforms. The methods are
 (Consul and Famoye, 2006, pp. 317-318).
 \item \code{"branching"}: total progeny of a Galton-Watson branching process
 with Poisson (\eqn{\beta = 0}{beta = 0}) or negative binomial
-generations (Consul and Famoye, 2006, Chapter 16). It applies only to
-\eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)} without
-truncation: it ignores \code{truncate} and \code{t.cap}, and for smaller
-\eqn{\phi}{phi} it samples from a different distribution,
-without a warning.
+generations (Consul and Famoye, 2006, Chapter 16). The total progeny has
+the requested distribution only for
+\eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)} without a
+truncation point \code{t.cap}; observations with other parameters are drawn by
+inversion.
 \item \code{"auto"}: branching when
 \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)}, no \code{t.cap}
 truncation is requested, and either \code{mu > 25} or the non-negative
@@ -303,7 +321,7 @@ moments <- function(mu, phi) {
 }
 rbind(moments(3, 0.6), moments(0.3, 0.4))
 
-# Without truncation the values need not sum to one
+# Without truncation the values need not sum to one, and a warning is given
 sum(dlkd(0:100, mu = 0.3, phi = 0.4))
 
 # Random generation

@@ -64,13 +64,13 @@ rzilkd(
 \arguments{
 \item{x, q}{Numeric vector of quantiles. \code{dlkd} and \code{dzilkd} give probability
 zero, with a warning, to non-integer \code{x}; \code{plkd} and \code{pzilkd} round \code{q}
-down.}
+down, as \code{floor(q + 1e-7)}.}
 
-\item{mu}{Numeric vector of positive mean parameters.}
+\item{mu}{Numeric vector of non-negative mean parameters.}
 
 \item{phi}{Numeric vector of positive dispersion indices,
-\eqn{\mathrm{Var}(Y)/\mu}{Var(Y)/mu} on the non-truncated domain.
-Ignored if \code{b} is given.}
+\eqn{\mathrm{Var}(Y)/\mu}{Var(Y)/mu} on the non-truncated domain; \code{Inf} is
+allowed. Ignored if \code{b} is given.}
 
 \item{beta}{Numeric vector of shape parameters, \code{beta < 1}.}
 
@@ -80,8 +80,8 @@ Ignored if \code{b} is given.}
 \item{b}{Optional numeric vector of Lagrangian parameters with
 \code{b + beta < 1}, used instead of \code{phi}. It is convenient when the model is
 stated in the Lagrangian parameters; for example, \code{b = 0} with
-\verb{0 < beta < 1} gives the NB1 distribution. If \code{b} is given, the lengths of
-\code{b} and \code{beta} must be equal or one a multiple of the other.}
+\verb{0 < beta < 1} gives the NB1 distribution. It is recycled
+like the other parameters.}
 
 \item{log, log.p}{Logical; if \code{TRUE}, probabilities are given as logarithms.}
 
@@ -112,13 +112,10 @@ the (log) cumulative or upper tail probability, and \code{qzilkd} the quantile.
 recycled to length \code{n}; a parameter of length zero gives \code{NA} with a
 warning, and a negative or missing \code{n} is an error.
 
-An \code{NA} or \code{NaN} argument gives \code{NA}. Invalid parameters (\code{mu <= 0},
-\code{phi <= 0}, \code{beta >= 1}, \code{pi} outside \eqn{[0, 1]}{[0, 1]}) and
-probabilities outside \eqn{[0, 1]}{[0, 1]} give \code{NaN} with a warning (\code{NA}
-for \code{rzilkd}). Infinite \code{mu} or \code{phi} and \code{beta = -Inf} are not valid
-values but are not always rejected: the result is \code{NaN}, \code{NA} or a
-degenerate value. If \code{b} is given, \code{beta >= 1} or \code{b + beta >= 1} gives
-\code{NA}.
+An \code{NA} or \code{NaN} argument gives \code{NA}. Invalid parameters (\code{mu < 0},
+\code{mu = Inf}, \code{phi <= 0}, \code{beta >= 1}, \code{beta = -Inf}, \code{pi} outside
+\eqn{[0, 1]}{[0, 1]}, or \code{b + beta >= 1} if \code{b} is given) and probabilities
+outside \eqn{[0, 1]}{[0, 1]} give \code{NaN} with a warning (\code{NA} for \code{rzilkd}).
 }
 \description{
 Density, distribution function, quantile function and random generation for
@@ -136,7 +133,8 @@ Famoye and Singh (2006) for the zero-inflated generalized Poisson case,
 \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)},
 \deqn{E(Y) = (1 - \pi)\mu, \qquad
   \mathrm{Var}(Y) = (1 - \pi)\mu(\phi + \pi\mu).}{E(Y) = (1 - pi) mu,   Var(Y) = (1 - pi) mu (phi + pi mu).}
-The value \code{pi = 0} gives the LKD and \code{pi = 1} a point mass at zero. With
+The value \code{pi = 0} gives the LKD and \code{pi = 1} a point mass at zero, as do
+\code{mu = 0} and \code{phi = Inf}. With
 \code{truncate = TRUE} the LKD component is truncated and normalized before
 mixing, and the moments above do not hold in general.
 

@@ -82,6 +82,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// lkd_outside_domain_cpp
+bool lkd_outside_domain_cpp(double m, const NumericVector& a, const NumericVector& mu, const NumericVector& phi, const NumericVector& beta, const NumericVector& pi);
+RcppExport SEXP _lagrangedist_lkd_outside_domain_cpp(SEXP mSEXP, SEXP aSEXP, SEXP muSEXP, SEXP phiSEXP, SEXP betaSEXP, SEXP piSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< double >::type m(mSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type a(aSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type phi(phiSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type pi(piSEXP);
+    rcpp_result_gen = Rcpp::wrap(lkd_outside_domain_cpp(m, a, mu, phi, beta, pi));
+    return rcpp_result_gen;
+END_RCPP
+}
 // dlkd_cpp
 NumericVector dlkd_cpp(const NumericVector& x, const NumericVector& mu, const NumericVector& phi, const NumericVector& beta, bool log_p, bool truncate, int t_cap, int n_threads);
 RcppExport SEXP _lagrangedist_dlkd_cpp(SEXP xSEXP, SEXP muSEXP, SEXP phiSEXP, SEXP betaSEXP, SEXP log_pSEXP, SEXP truncateSEXP, SEXP t_capSEXP, SEXP n_threadsSEXP) {
@@ -270,6 +285,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lagrangedist_pqpd2_cpp", (DL_FUNC) &_lagrangedist_pqpd2_cpp, 8},
     {"_lagrangedist_qqpd2_cpp", (DL_FUNC) &_lagrangedist_qqpd2_cpp, 8},
     {"_lagrangedist_rqpd2_cpp", (DL_FUNC) &_lagrangedist_rqpd2_cpp, 7},
+    {"_lagrangedist_lkd_outside_domain_cpp", (DL_FUNC) &_lagrangedist_lkd_outside_domain_cpp, 6},
     {"_lagrangedist_dlkd_cpp", (DL_FUNC) &_lagrangedist_dlkd_cpp, 8},
     {"_lagrangedist_plkd_cpp", (DL_FUNC) &_lagrangedist_plkd_cpp, 9},
     {"_lagrangedist_qlkd_cpp", (DL_FUNC) &_lagrangedist_qlkd_cpp, 9},

@@ -45,12 +45,12 @@ rqpd2(
 \arguments{
 \item{x, q}{Numeric vector of quantiles. The density gives probability zero,
 with a warning, to non-integer \code{x}; the distribution function rounds \code{q}
-down.}
+down, as \code{floor(q + 1e-7)}.}
 
-\item{size}{Vector of positive integers, the numbers of trials; converted
-with \link[base:as.integer]{as.integer}.}
+\item{size}{Vector of non-negative integers, the numbers of trials. A
+non-integer value gives \code{NaN} with a warning, as in \code{\link[stats:dbinom]{stats::dbinom()}}.}
 
-\item{prob}{Numeric vector of mean proportions in \eqn{(0, 1)}{(0, 1)}.}
+\item{prob}{Numeric vector of mean proportions in \eqn{[0, 1]}{[0, 1]}.}
 
 \item{s}{Numeric vector of dispersion parameters associated with the
 quasi-binomial (Abel) component; 0 removes it.}
@@ -85,8 +85,8 @@ a parameter of length zero gives \code{NA} with a warning, and a negative or
 missing \code{n} is an error.
 
 An \code{NA} or \code{NaN} argument gives \code{NA}. Parameters outside the space described
-in Details, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give \code{NaN} with
-a warning (\code{NA} for \code{rqpd2}).
+in Details, including a non-integer \code{size}, and probabilities outside
+\eqn{[0, 1]}{[0, 1]}, give \code{NaN} with a warning (\code{NA} for \code{rqpd2}).
 }
 \description{
 Density, distribution function, quantile function and random generation for
@@ -116,7 +116,8 @@ and \eqn{r = c/(a + b)}{r = c/(a + b)}.
 
 \subsection{Parameter space}{
 
-The parameters satisfy \eqn{n \ge 1}{n >= 1} and \eqn{0 < p < 1}{0 < p < 1}.
+The parameters satisfy \eqn{n \ge 1}{n >= 1} and \eqn{0 < p < 1}{0 < p < 1},
+apart from the limits given below.
 For \eqn{n = 1}{n = 1} the distribution is Bernoulli for any
 \eqn{(s, r)}{(s, r)}. For \eqn{n \ge 2}{n >= 2}, a sufficient condition for
 all factors above to be positive, and hence for a probability mass function,
@@ -126,7 +127,11 @@ and, unless \eqn{s \ge 0}{s >= 0} and \eqn{r \ge 0}{r >= 0},
 \deqn{m + n s + r > 0, \quad m + n s + (n - 1) r > 0, \quad
   m + 2 s + r > 0.}{m + n s + r > 0,  m + n s + (n - 1) r > 0,  m + 2 s + r > 0.}
 The functions accept the parameters that satisfy these conditions and return
-\code{NaN} for all others.
+\code{NaN} for all others. The limits \eqn{p = 0}{p = 0} and \eqn{p = 1}{p = 1},
+under the same conditions with \eqn{m = 0}{m = 0}, are point masses at 0 and
+at \eqn{n}{n}, and \eqn{n = 0}{n = 0} is a point mass at 0, as for the
+binomial distribution. The conditions on \eqn{(s, r)}{(s, r)} are strict:
+their boundary and infinite values are not accepted.
 }
 
 \subsection{Moments}{
@@ -165,15 +170,17 @@ restricting the sign of \eqn{r}{r}.
 }
 \section{Numerical evaluation}{
 
-Probabilities are computed on the log scale. \code{pqpd2} adds, with the
-log-sum-exp operation, the probabilities of the requested tail, so that an
-upper tail is not obtained as \code{1 - F(q)}. \code{qqpd2} returns the smallest
+Probabilities are computed on the log scale. \code{pqpd2} adds the probabilities
+of the requested tail, scaled by the largest one and with compensated
+summation, so that an upper tail is not obtained as \code{1 - F(q)}; the
+logarithm of a probability near 1 is computed from the opposite tail.
+\code{qqpd2} returns the smallest
 integer \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a relative
-tolerance of 64 machine epsilons. \code{pqpd2} rounds \code{q} down without
-tolerance, so that a value just below an integer, such as \code{2.9999999999}, is
-treated as the integer below. A non-integer \code{size} is truncated to an
-integer without a warning (2.7 is used as 2). Both functions add at most \code{size + 1}
-probabilities per value.
+tolerance of 64 machine epsilons, where \eqn{F}{F} is evaluated by \code{pqpd2} with
+the same \code{lower.tail} and \code{log.p}. As in base R, \code{pqpd2} uses
+\code{floor(q + 1e-7)}, so that a value just below an integer, such as
+\code{2.9999999999}, is treated as that integer. Both functions add at most
+\code{size + 1} probabilities per value.
 }
 
 \section{Random generation}{
@@ -182,10 +189,10 @@ probabilities per value.
 are reproducible with \code{\link[base:set.seed]{base::set.seed()}} and do not depend on \code{n.threads}.
 \code{method = "inversion"} searches the cumulative probabilities (Consul and
 Famoye, 2006, pp. 317-318) with one uniform number per draw.
-\code{method = "alias"} builds the table of Walker (1977) once and uses two
-uniform numbers per draw; it requires scalar \code{size}, \code{prob}, \code{s} and \code{r},
-and inversion is used otherwise. \code{method = "auto"} selects the alias method
-for scalar parameters and \code{n >= 100}, and inversion otherwise, so the two
+\code{method = "alias"} builds one table of Walker (1977) for each distinct set of
+\code{size}, \code{prob}, \code{s} and \code{r} and uses two uniform numbers per draw; it is
+efficient when each set is used for many draws. \code{method = "auto"} selects
+the alias method for scalar parameters and \code{n >= 100}, and inversion otherwise, so the two
 cases give different random streams.
 }
 
