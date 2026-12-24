@@ -17,6 +17,8 @@
 * Derivatives of the LKD log mass function in `beta` keep their relative accuracy at
   large means and as `beta` approaches 0, at a cost that does not grow with the count.
   A result with a derivative outside the range of doubles is reported as not valid.
+* `lkd::derivs_orth_real()` gives the same derivatives for counts above the `int`
+  range and for real counts from 10 on, for use in quadrature rules.
 * `dqbd2()` and `dqpd2()` keep their relative accuracy for every `prob`, and
   while `size * s`, `size * r` and their sum are below the largest double.
 * `dqbd2()`, `dqpd2()` and the QPD-II derivatives of the C++ interface keep their

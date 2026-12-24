@@ -872,6 +872,17 @@ List lkd_deriv_test_cpp(int y, double mu, double phi, double beta, bool truncate
   );
 }
 
+// Derivatives at a count held by a double or at a real y >= 10
+// [[Rcpp::export]]
+List lkd_real_deriv_test_cpp(double y, double mu, double phi, double beta) {
+  const lkd::ObsDerivs d = lkd::derivs_orth_real(y, lkd::Kernel(mu, phi, beta, y), 2);
+  return List::create(
+    _["valid"] = d.valid, _["ll"] = d.ll,
+    _["grad"] = NumericVector::create(d.g_mu, d.g_phi, d.g_beta),
+    _["hess"] = NumericVector::create(d.h_mumu, d.h_muphi, d.h_mubeta, d.h_phiphi, d.h_phibeta, d.h_betabeta)
+  );
+}
+
 // Rate derivative J'(y), support end, normalizer, moments, number of terms and truncation bound
 // [[Rcpp::export]]
 List lkd_law_test_cpp(double y, double mu, double phi, double beta, int t_cap = -1) {

@@ -49,18 +49,6 @@ inline AtanhTerm atanh_term(double beta, double v, double ox) noexcept {
   return {s, s / beta, s / beta / beta};
 }
 
-// psi'(beta) = {2 S / beta - 1 / (1 - beta)} / (2 - beta), S = atanh(V) / V - 1 at V = beta / (2 - beta)
-inline double dpsi(double beta) noexcept {
-  const double omb = 1.0 - beta;
-  return (2.0 * atanh_term(beta, 1.0 / (2.0 - beta), omb).s1 - 1.0 / omb) / (2.0 - beta);
-}
-
-// psi''(beta) = -{4 S / beta^2 + 1 / (1 - beta)^2} / (2 - beta), two terms of the same sign
-inline double d2psi(double beta) noexcept {
-  const double omb = 1.0 - beta;
-  return -(4.0 * atanh_term(beta, 1.0 / (2.0 - beta), omb).s2 + 1.0 / omb / omb) / (2.0 - beta);
-}
-
 // Exact involution symmetry: P(Y=y | mu, phi, beta) == P(Y=y | mu, phi, -beta/(1-beta))
 inline double fold_beta_nonneg(double beta) noexcept {
   return (beta < 0.0) ? (-beta / (1.0 - beta)) : beta;
@@ -348,17 +336,19 @@ inline bool finite_derivs(const T& d, int order) noexcept {
 // for y <= 3, the smallest one for y >= 4 and A < beta, and none (f = 0) for y >= 4 and A >= beta.
 // The odd derivatives in beta have an explicit factor beta, except for A < beta, where P(y) without the factor is
 // itself O(beta^(y - 2)), y >= 4.
-inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a = true,
-                             VanishingFactor* last = nullptr) noexcept {
+// `y` is a count of any size or a real number from 10 on, where log P is continued through the gamma function as in
+// Kernel::logpmf; other values are invalid, because the recurrence of stirling_diff takes unit steps.
+inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, bool log_a = true,
+                                  VanishingFactor* last = nullptr) noexcept {
   const double mu = kernel.mu, phi = kernel.phi;
   ObsDerivs out{};
   out.valid = false;
   out.ll = -std::numeric_limits<double>::infinity();
+  if (y < 0.0 || (y < 10.0 && y != std::floor(y))) return out;
 
-  const double dy = static_cast<double>(y);
-  const double ind1 = (y >= 1 && log_a) ? 1.0 : 0.0;
+  const double ind1 = (y >= 1.0 && log_a) ? 1.0 : 0.0;
   Kernel::Point pt{0.0, 0.0, 0.0, 0.0};
-  out.ll = kernel.logpmf(dy, &pt);
+  out.ll = kernel.logpmf(y, &pt);
   if (std::isnan(out.ll)) return out;
   if (order <= 0) {
     out.valid = y <= 1 || out.ll != -std::numeric_limits<double>::infinity();
@@ -367,7 +357,7 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
   // The kernel of a point mass does not hold beta, on which the derivatives at y >= 1 depend
   if (y >= (kernel.degenerate ? 1 : 2) && out.ll == -std::numeric_limits<double>::infinity()) return out;
 
-  const double be = kernel.be, om = kernel.om, w = kernel.w, rw = (dy - mu) * w, tb = 2.0 - be;
+  const double be = kernel.be, om = kernel.om, w = kernel.w, rw = (y - mu) * w, tb = 2.0 - be;
   const bool fold = kernel.bi < 0.0; // the stored beta is then -beta / (1 - beta), with derivative -om^2
   // C1 = d log P / dA, S2 / den^2 = sum of 1 / f_j^2, D = om dC1/dbeta - C1 / 2, g = om d log P / dbeta,
   // h = om^2 d^2 log P / dbeta^2, or h - 2 g if `fold`
@@ -375,7 +365,7 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
   double E = 1.0;
   if (y >= 2) {
     // A + beta with full relative accuracy and the sign of the support test
-    E = (kernel.b < 0.0 && (y <= 3 || pt.A < be)) ? kernel.near(DD{dy, 0.0}, 1) : pt.A + be;
+    E = (kernel.b < 0.0 && (y <= 3 || pt.A < be)) ? kernel.near(DD{y, 0.0}, 1) : pt.A + be;
     if (!(E > 0.0)) return out;
   }
   const bool split = last && y >= 2 && (y <= 3 || pt.A < be);
@@ -387,8 +377,8 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
     const double q0 = 0.25 - om * t.s2;
     C1 = -2.0 * (1.0 + t.s0) / tb; // psi(beta)
     D = (up == 1.0) ? t.s1 : bs * t.s2;
-    g = -rw * D - dy * (2.0 * bs * q0 / tb);
-    h = -rw * (0.5 / tb - t.s2 * (om * (2.0 / tb + 1.0) - 0.5 * be)) + dy * (4.0 * om * q0 / tb - 0.5);
+    g = -rw * D - y * (2.0 * bs * q0 / tb);
+    h = -rw * (0.5 / tb - t.s2 * (om * (2.0 / tb + 1.0) - 0.5 * be)) + y * (4.0 * om * q0 / tb - 0.5);
     if (y == 2 && !split) {
       // dE/dbeta = -A / {2 (1 - beta)}, so that 1 / {2 (1 - beta)} + (dE/dbeta) / E = beta / {2 (1 - beta) E}
       const double A1 = 1.0 - be / E, us = bs / E;
@@ -402,14 +392,14 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
     if (fold) h -= 2.0 * (g / up);
   } else if (pt.A >= be) {
     // Stirling form: q = A / M, e1 = w (y - mu) / M, x = beta e1 / (1 - beta), 1 - x = q / (1 - beta)
-    const double M = pt.M, A = pt.A, q = A / M, Y = dy / M, e1 = rw / M, e = e1 / om, x = be * e;
+    const double M = pt.M, A = pt.A, q = A / M, Y = y / M, e1 = rw / M, e = e1 / om, x = be * e;
     const double ox = q / om, vb = e / (2.0 - x), v = 1.0 - 0.5 * x, k1 = om * v + 0.5 * be;
     const double iN = be / M, xs = bs * e, iNs = bs / M;
     const AtanhTerm t = atanh_term(be, vb, ox);
-    const StirlingDiff s = stirling_diff(A, M, dy, be);
+    const StirlingDiff s = stirling_diff(A, M, y, be);
     const double s1 = (up == 1.0) ? t.s1 : bs * t.s2, Yq = Y / q;
     C1 = 2.0 * vb * (1.0 + t.s0) + iN * iN * s.d1 - 0.5 * (1.0 / M + 1.0 / A);
-    S2 = dy / q - 0.5 * (1.0 + 1.0 / (q * q)) + iN * be * s.d2;
+    S2 = y / q - 0.5 * (1.0 + 1.0 / (q * q)) + iN * be * s.d2;
     den = M;
     D = vb * (0.5 * xs * Y / ox - tb * s1) - 0.25 * iNs * (Yq * (e1 + Y * q) / q)
       - iNs / M * ((om + 0.5 * be) * s.d1 - om * v * s.d2);
@@ -427,8 +417,8 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
     }
   } else {
     // A < beta: Gamma(A / beta + 2) is kept, so that the pole enters only through beta / E
-    const double z = pt.A / be, N = dy + z, x = rw / (om * N), v = 1.0 - 0.5 * x, k1 = om * v + 0.5 * be;
-    const double iE = split ? 0.0 : be / E, m = dy - (split ? 2.0 : 1.0), T = om * (N / be) * v;
+    const double z = pt.A / be, N = y + z, x = rw / (om * N), v = 1.0 - 0.5 * x, k1 = om * v + 0.5 * be;
+    const double iE = split ? 0.0 : be / E, m = y - (split ? 2.0 : 1.0), T = om * (N / be) * v;
     const double lom = fold ? -std::log1p(-kernel.bi) : std::log1p(-kernel.bi);
     const double s1 = iE + (detail::digamma_cpp(N) - detail::digamma_cpp(z + 2.0)) + lom;
     const double s2 = iE * iE + (detail::trigamma_cpp(z + 2.0) - detail::trigamma_cpp(N));
@@ -450,12 +440,12 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
   if (split) {
     const double omb = kernel.c.h;
     if (y <= 3) {
-      *last = center_factor((E + (0.5 * dy - 1.0) * be) / std::sqrt(om), dy, mu, phi, kernel.bi, omb);
+      *last = center_factor((E + (0.5 * y - 1.0) * be) / std::sqrt(om), y, mu, phi, kernel.bi, omb);
       if (y == 3) *last = pair_factor(E / om * (E + be), *last, kernel.bi, omb);
     } else {
       // Smallest factor in the parameters as supplied, f_1 or f_{y - 1}: f' = (j - y/2) - A / {2 (1 - beta)}
-      const double j0 = fold ? dy - 1.0 : 1.0, F = kernel.K * E;
-      *last = linear_factor(F, mu - dy, kernel.W.h, (j0 - 0.5 * dy) - (F - j0 * kernel.bi) / (2.0 * omb), phi, omb);
+      const double j0 = fold ? y - 1.0 : 1.0, F = kernel.K * E;
+      *last = linear_factor(F, mu - y, kernel.W.h, (j0 - 0.5 * y) - (F - j0 * kernel.bi) / (2.0 * omb), phi, omb);
       if (fold) out.g_beta += om;
     }
     if (!(last->f > 0.0)) return out;
@@ -473,6 +463,11 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
   }
   out.valid = finite_derivs(out, order);
   return out;
+}
+
+inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a = true,
+                             VanishingFactor* last = nullptr) noexcept {
+  return derivs_orth_real(static_cast<double>(y), kernel, order, log_a, last);
 }
 
 inline ObsDerivs derivs_orth(int y, double mu, double phi, double beta, int order) noexcept {

@@ -302,6 +302,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// lkd_real_deriv_test_cpp
+List lkd_real_deriv_test_cpp(double y, double mu, double phi, double beta);
+RcppExport SEXP _lagrangedist_lkd_real_deriv_test_cpp(SEXP ySEXP, SEXP muSEXP, SEXP phiSEXP, SEXP betaSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type y(ySEXP);
+    Rcpp::traits::input_parameter< double >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< double >::type phi(phiSEXP);
+    Rcpp::traits::input_parameter< double >::type beta(betaSEXP);
+    rcpp_result_gen = Rcpp::wrap(lkd_real_deriv_test_cpp(y, mu, phi, beta));
+    return rcpp_result_gen;
+END_RCPP
+}
 // lkd_law_test_cpp
 List lkd_law_test_cpp(double y, double mu, double phi, double beta, int t_cap);
 RcppExport SEXP _lagrangedist_lkd_law_test_cpp(SEXP ySEXP, SEXP muSEXP, SEXP phiSEXP, SEXP betaSEXP, SEXP t_capSEXP) {
@@ -336,6 +350,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lagrangedist_rzilkd_cpp", (DL_FUNC) &_lagrangedist_rzilkd_cpp, 8},
     {"_lagrangedist_qpd2_deriv_test_cpp", (DL_FUNC) &_lagrangedist_qpd2_deriv_test_cpp, 5},
     {"_lagrangedist_lkd_deriv_test_cpp", (DL_FUNC) &_lagrangedist_lkd_deriv_test_cpp, 6},
+    {"_lagrangedist_lkd_real_deriv_test_cpp", (DL_FUNC) &_lagrangedist_lkd_real_deriv_test_cpp, 4},
     {"_lagrangedist_lkd_law_test_cpp", (DL_FUNC) &_lagrangedist_lkd_law_test_cpp, 5},
     {NULL, NULL, 0}
 };

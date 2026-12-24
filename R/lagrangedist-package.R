@@ -26,6 +26,7 @@
 #'   `lkd` \tab `logpmf_orth` \tab log mass \cr
 #'   `lkd` \tab `logpmf_mubbeta` \tab log mass \cr
 #'   `lkd` \tab `derivs_orth` \tab derivatives \cr
+#'   `lkd` \tab `derivs_orth_real` \tab derivatives, real counts \cr
 #'   `lkd` \tab `eval_trunc_orth` \tab truncated form \cr
 #'   `lkd` \tab `xmax_support_orth` \tab last count \cr
 #'   `lkd` \tab `xmax_support` \tab last count, rounded \cr
@@ -47,7 +48,7 @@
 #'   `qpd2` \tab `AliasTable` \tab sampling
 #' }
 #' Both namespaces are inside `lagrangedist`. Derivatives from the functions
-#' `derivs_orth` and `eval_trunc_orth` are taken with respect to
+#' `derivs_orth`, `derivs_orth_real` and `eval_trunc_orth` are taken with respect to
 #' \eqn{(\mu, \phi, \beta)}{(mu, phi, beta)}; those of `qpd2_deriv_scalar` and
 #' the expected information matrix are with respect to
 #' \eqn{(p, s, r)}{(p, s, r)}. `eval_trunc_orth` also gives the normalizing
@@ -61,6 +62,9 @@
 #' returns 1.
 #' The argument `order` of the derivative functions selects the value only
 #' (0), the gradient (1) or the gradient and Hessian (2).
+#' `derivs_orth_real` takes the count as a `double`: any non-negative integer, or a
+#' real number of at least 10, where the log mass is continued through the gamma
+#' function, as needed by quadrature rules over long supports.
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.

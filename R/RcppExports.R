@@ -69,6 +69,10 @@ lkd_deriv_test_cpp <- function(y, mu, phi, beta, truncate = FALSE, t_cap = -1L) 
     .Call(`_lagrangedist_lkd_deriv_test_cpp`, y, mu, phi, beta, truncate, t_cap)
 }
 
+lkd_real_deriv_test_cpp <- function(y, mu, phi, beta) {
+    .Call(`_lagrangedist_lkd_real_deriv_test_cpp`, y, mu, phi, beta)
+}
+
 lkd_law_test_cpp <- function(y, mu, phi, beta, t_cap = -1L) {
     .Call(`_lagrangedist_lkd_law_test_cpp`, y, mu, phi, beta, t_cap)
 }
