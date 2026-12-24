@@ -583,7 +583,7 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
     // compared with E times the largest term of the counts x >= 1, which contains a
     if (x >= 2 && d.ll - lp1 <= -kLogNegl) {
       const double lE = (law.k.b < 0.0) ? std::log(law.k.K * law.k.near(DD{static_cast<double>(x), 0.0}, 1)) : 0.0;
-      if (tail_negligible(x, d.ll, ll_prev, lp1 + std::min(0.0, lE), a, b, beta)) break;
+      if (tail_negligible(x, d.ll, ll_prev, lp1 + std::min(lE, 0.0), a, b, beta)) break;
     }
     // A score term needs up to x - 1 factors, or half as many pairs
     unsigned work = 1u;
@@ -675,11 +675,11 @@ inline bool valid_prob(double p, bool log_p) noexcept {
   return log_p ? p <= 0.0 : (p >= 0.0 && p <= 1.0);
 }
 
-// Quantile at an end of the support for a probability of exactly 0 or 1
+// Quantile at an end of the support for a probability of exactly 0 or 1; NaN if the last count is not known
 inline double end_quantile(const Law& law, double p, bool lower_tail, bool log_p, bool truncate) noexcept {
   const bool zero = log_p ? p == -kInf : p == 0.0;
   if (law.k.degenerate || zero == lower_tail) return 0.0;
-  return truncate ? law.end_up() : kInf;
+  return !truncate ? kInf : law.closed ? law.end_up() : kNaN;
 }
 
 // Quantile of cdf(v) = P(Y <= v) or P(Y > v) for 0 < P < 1. `ls`, `ls_lower` (log-probability and tail) only guide the
@@ -705,12 +705,16 @@ inline double law_quantile(const Law& law, double p, bool lower_tail, bool log_p
     }
     step = 1.0;
   }
-  return detail::quantile_by_bisection(p, lower_tail, log_p, start, step, law.end_up(), cdf);
+  const double y = detail::quantile_by_bisection(p, lower_tail, log_p, start, step, law.end_up(), cdf);
+  // With only a lower bound of the last count the search cannot go beyond it
+  return (!law.closed && y >= law.end_up()) ? kNaN : y;
 }
 
 // Quantile min{x >= 0 : F(x) >= p} over the integers held by a double, with F as computed by lkd_cdf_scalar on the same scale
 inline double law_quantile(const Law& law, double p, bool lower_tail, bool log_p, bool truncate) {
-  if (std::isnan(law.log_z)) return kNaN;
+  // The end of a truncated support is known also where the law cannot be summed
+  const bool at_end = truncate && detail::is_end_prob(p, log_p) && (log_p ? p == -kInf : p == 0.0) != lower_tail;
+  if (std::isnan(law.log_z) && !at_end) return kNaN;
   if (law.k.degenerate || detail::is_end_prob(p, log_p)) return end_quantile(law, p, lower_tail, log_p, truncate);
   return law_quantile(law, p, lower_tail, log_p, log_p ? p : std::log(p), lower_tail,
     [&](double v) { return law.cdf(v, lower_tail, log_p); });
@@ -784,6 +788,7 @@ inline int rlkd_inversion(double mu, double phi, double beta,
   const int from = first_count(std::min(t_lim, kMaxCount), mu, b, beta);
   for (int k = from; k <= t_lim && k - from < kSequentialDraw; ++k) {
     const double lp = law.k.logpmf(static_cast<double>(k)) - law.log_z;
+    if (std::isnan(lp)) return kNoDraw;
     if (!std::isfinite(lp)) return (k > 0) ? k - 1 : kNoDraw;
     cdf.add(std::exp(lp));
     if (u <= cdf.value() || tail_negligible(k, lp, lp_prev, 0.0, a, b, beta)) return k;
@@ -824,8 +829,9 @@ inline double zi_logpmf(const Law& law, double y, double pi) noexcept {
 inline double zi_cdf(const Law& law, double q_real, double pi, bool lower_tail, bool log_p) noexcept {
   if (q_real < 0.0) return law_cdf(law, q_real, lower_tail, log_p);
   if (lower_tail) {
+    if (pi == 1.0) return log_p ? 0.0 : 1.0;
     const double f = law_cdf(law, q_real, true, log_p);
-    return log_p ? std::min(log_mix_zero(pi, f), 0.0) : std::min(1.0, pi + (1.0 - pi) * f);
+    return log_p ? std::min(log_mix_zero(pi, f), 0.0) : std::min(pi + (1.0 - pi) * f, 1.0);
   }
   if (pi == 1.0) return log_p ? -kInf : 0.0;
   const double lu = std::min(std::log1p(-pi) + law_cdf(law, q_real, false, true), 0.0);
@@ -833,9 +839,9 @@ inline double zi_cdf(const Law& law, double q_real, double pi, bool lower_tail, 
 }
 
 inline double zi_quantile_search(const Law& law, double p, double pi, bool lower_tail, bool log_p, bool truncate) {
-  if (std::isnan(law.log_z)) return kNaN;
   if (pi == 1.0 || law.k.degenerate) return 0.0;
   if (pi == 0.0 || detail::is_end_prob(p, log_p)) return law_quantile(law, p, lower_tail, log_p, truncate);
+  if (std::isnan(law.log_z)) return kNaN;
   // Upper tail of the law at the quantile: (1 - p) / (1 - pi)
   const double lu = (lower_tail ? (log_p ? log1m_exp(p) : std::log1p(-p)) : (log_p ? p : std::log(p))) - std::log1p(-pi);
   if (lu >= 0.0) return law_quantile(law, p, lower_tail, log_p, kNaN, false,

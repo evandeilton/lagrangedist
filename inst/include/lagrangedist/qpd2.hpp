@@ -373,6 +373,7 @@ private:
     return std::min(acc.value(), 0.0);
   }
   static double combine(double lo, double up, bool lower_tail, bool log_p) noexcept {
+    if (std::isnan(lo) || std::isnan(up)) return std::numeric_limits<double>::quiet_NaN();
     const bool use_lower = lo <= up;
     const double ls = use_lower ? lo : up;
     if (use_lower == lower_tail) return log_p ? ls : std::exp(ls);
@@ -411,12 +412,13 @@ inline double qpd2_quantile_scalar(double prob_in, int n, double p, double s, do
   return Law(n, p, s, r).quantile(prob_in, lower_tail, log_p);
 }
 
-// Ch. 16 Sequential inversion RNG (takes uniform u in [0, 1))
+// Ch. 16 Sequential inversion RNG (takes uniform u in [0, 1)); -1 if a probability is NaN
 inline int qpd2_rng_inversion_u(double u, int n, double p, double s, double r) noexcept {
   CompensatedSum cdf;
   for (int k = 0; k < n; ++k) {
     cdf.add(std::exp(qpd2_logpmf_scalar(k, n, p, s, r, false)));
     if ((k & 1023) == 1023 && detail::interrupted(1024)) return n;
+    if (std::isnan(cdf.value())) return -1;
     if (u <= cdf.value()) return k;
   }
   return n;
@@ -428,6 +430,7 @@ struct AliasTable {
   std::vector<double> prob;
   std::vector<int> alias;
 
+  // FALSE if the table cannot be built: invalid parameters, a NaN probability or an interrupt
   bool build(int n, double p, double s, double r) {
     if (!check_qpd2_full_domain(n, p, s, r)) return false;
     K = n + 1;
@@ -444,6 +447,7 @@ struct AliasTable {
       scaled[k] = std::exp(qpd2_logpmf_scalar(k, n, p, s, r, false));
       sum_p.add(scaled[k]);
     }
+    if (std::isnan(sum_p.value())) return false;
     const double factor = static_cast<double>(K) / sum_p.value();
     for (int k = 0; k < K; ++k) {
       scaled[k] *= factor;

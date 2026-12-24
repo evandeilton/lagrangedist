@@ -187,3 +187,53 @@ test_that("lkd_support_end gives the last count with positive probability", {
   expect_warning(z <- lkd_support_end(c(-1, Inf, 1, 1), c(0.5, 0.5, 0, 1), c(0, 0, 0, 1)), "NaNs produced")
   expect_identical(z, rep(NaN, 4))
 })
+
+test_that("the support at phi = 1 ends near 2 mu / |beta| for beta below 2^-800", {
+  # Ends in rational arithmetic, rounded up to a double
+  g <- data.frame(mu = rep(c(1, 0.7, 3e20), each = 2), beta = c(3 * 2^-900, -1e-280))
+  end <- c(0x1.5555555555556p+899, 0x1.1a0fc668aac71p+931, 0x1.ddddddddddddep+898, 0x1.8ae2e29288b03p+930,
+           0x1.5af1d78b58c40p+967, 0x1.1eb2d66005835p+999)
+  expect_identical(lkd_support_end(g$mu, 1, g$beta), end)
+  expect_identical(qlkd(1, g$mu, 1, g$beta, truncate = TRUE), end)
+  # At m = 2 mu / |beta| the end is m - 511, m + 1537 and, where the sign rests on beta^2, m
+  mu <- c(1024, 1024, 4)
+  beta <- c(1, -1, 1) * 2^-900
+  lp <- dlkd(2 * mu * 2^900, mu, 1, beta, truncate = TRUE, log = TRUE)
+  expect_identical(is.finite(lp), c(FALSE, TRUE, TRUE))
+})
+
+test_that("a log-probability that cannot be formed gives NaN with a warning, not a bound", {
+  # The first count is inside the support, but its smallest factor is below the smallest subnormal number
+  x <- c(0x1.ccbcc676d1008p+834, 0x1.596cf2b917025p+949)
+  mu <- c(0x1.1ff5fc0a42a05p-236, 0x1.596cf2b917025p-122)
+  beta <- c(-20, -16) * 2^-1074
+  expect_warning(d <- dlkd(x, mu, 1, beta, truncate = TRUE), "NaNs produced")
+  expect_warning(z <- dzilkd(x, mu, 1, beta, pi = 0.5, truncate = TRUE), "NaNs produced")
+  expect_identical(c(d, z), rep(NaN, 4))
+  # The normalizer is not resolved
+  m <- 2^110
+  expect_warning(p <- pzilkd(m, m, 1e-31, 0, pi = 0.5, truncate = TRUE), "NaNs produced")
+  expect_identical(p, NaN)
+  expect_identical(pzilkd(m, m, 1e-31, 0, pi = 1, truncate = TRUE), 1)
+})
+
+test_that("the quantile at p = 1 is the support end, also where that is NaN", {
+  mu <- c(4, 2^110, 5)
+  phi <- c(1, 1e-31, 0.5)
+  beta <- c(2^-1023, 0, 0)
+  expect_warning(end <- lkd_support_end(mu, phi, beta), "NaNs produced")
+  expect_warning(q <- qlkd(1, mu, phi, beta, truncate = TRUE), "NaNs produced")
+  expect_warning(u <- qlkd(0, mu, phi, beta, lower.tail = FALSE, truncate = TRUE), "NaNs produced")
+  # The first end is above the largest double, the third is the last m with (m - 5)^2 < m^2 / 2
+  expect_identical(end[c(1, 3)], c(NaN, 17))
+  expect_identical(q, end)
+  expect_identical(u, end)
+})
+
+test_that("the support end at phi = 1 is found where beta^2 leaves the range of products", {
+  k <- c(518, 700, 790)
+  # At m = 2 mu / beta with mu = 4 only beta^2 decides that m is inside
+  expect_true(all(is.finite(dlkd(2^(k + 3), 4, 1, 2^-k, truncate = TRUE, log = TRUE))))
+  # Ends in rational arithmetic, rounded up to a double
+  expect_identical(lkd_support_end(0x1.3534322c39bc1p-39, 1, 0x1.34775dd133937p-781), 0x1.009cb64337630p+743)
+})

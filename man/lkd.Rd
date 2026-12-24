@@ -269,7 +269,8 @@ The comparison is made in exact arithmetic on the supplied values, without a
 tolerance; at equality the mass at \eqn{m}{m} is zero, and \eqn{m}{m} is
 outside the support. The right side increases with \eqn{m}{m}, so
 \eqn{x_{\max}}{x_max} is found by bisection. It is exact up to
-\eqn{2^{105}}{2^105}, and above within 2^-104 of its value. With \code{truncate = TRUE} the probabilities are divided by
+\eqn{2^{105}}{2^105}, and above that within a relative error of
+\eqn{2^{-103}}{2^-103} before it is rounded to a double. With \code{truncate = TRUE} the probabilities are divided by
 their sum. They are continuous in the parameters, but change quickly where a
 count enters the support if \eqn{\phi}{phi} is small.
 
@@ -311,7 +312,7 @@ For 20,000 laws with means from \eqn{2^{40}}{2^40} to \eqn{2^{70}}{2^70},
 \eqn{\beta}{beta} from -1e18 to 0.99 and standard deviations from 0.1 to 1e9 times
 the spacing of doubles at the mean, none was \code{NaN} and the largest error of
 \eqn{\log P(y)}{log P(y)} and of both log tails was 3.3e-15 times one plus the
-absolute value. For \eqn{\beta}{beta} within 1e-12 of 1 the error reaches about 1.2e-14 on
+absolute value. For \eqn{1 - \beta}{1 - beta} about 3e-12 the error reaches about 1.2e-14 on
 the same scale. When the mean, the count or the end of the support is above
 \eqn{2^{105}}{2^105}, the result can be \code{NaN} with a warning, also if the standard deviation
 is many spacings of doubles; the values returned there had errors up to 8.1e-15 for

@@ -45,8 +45,10 @@ its factors are all positive only for \eqn{y = 0, \ldots, x_{\max}}{y = 0, ..., 
 \eqn{x_{\max}}{xmax}; see the sections \emph{Truncated form} and \emph{Numerical
 evaluation} of \code{\link[=dlkd]{dlkd()}}.
 
-Both functions use the exact sign of the quantities that decide the regime
-and the support, on the supplied values and without a tolerance. They are the
+The regime, and whether a count up to \eqn{2^{105}}{2^105} is in the support, are
+decided by the exact sign of the corresponding quantity, on the supplied values
+and without a tolerance; a support end above \eqn{2^{105}}{2^105} has a relative error
+of at most \eqn{2^{-103}}{2^-103} before it is rounded to a double. The two functions are the
 tests used by \code{dlkd}, \code{plkd}, \code{qlkd} and \code{rlkd} with \code{truncate = TRUE}.
 Hence a value of \code{phi} computed as \code{1 / (1 - beta)} can be in the truncated
 regime because of its rounding, with a very distant support end. At equality,

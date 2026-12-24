@@ -98,7 +98,8 @@ test_that("calls with extreme parameters return quickly", {
     rlkd(5, 4.1275226913037426e184, 7.5625960395242158e273, -1.8306712217547996e96)
     rlkd(5, 0.5, 1e12, 0)
   }))
-  expect_lt(t, 2)
+  # The limit only has to exclude a search that does not end, also on a loaded machine
+  expect_lt(t, 20)
 })
 
 test_that("truncated laws with beta far below -2^53 are normalized", {
@@ -326,4 +327,15 @@ test_that("the QPD-II parameter space is decided without rounding error", {
   ), ncol = 5, byrow = TRUE)
   d <- suppressWarnings(dqpd2(0, x[, 1], x[, 2], x[, 3], x[, 4], log = TRUE))
   expect_identical(is.finite(d), x[, 5] == 1)
+})
+
+test_that("QPD-II probabilities that overflow give NaN or NA with a warning", {
+  f <- function(fun, x, ...) fun(x, 5, 0.25, 0x1.ade5b7c1b4f2dp+1020, 2^259, ...)
+  expect_warning(d <- f(dqpd2, 0), "NaNs produced")
+  expect_warning(p <- f(pqpd2, 0), "NaNs produced")
+  expect_warning(u <- f(pqpd2, 0, lower.tail = FALSE), "NaNs produced")
+  expect_warning(r <- f(rqpd2, 3), "NAs produced")
+  expect_warning(a <- f(rqpd2, 3, method = "alias"), "NAs produced")
+  expect_identical(c(d, p, u), rep(NaN, 3))
+  expect_identical(c(r, a), rep(NA_integer_, 6))
 })

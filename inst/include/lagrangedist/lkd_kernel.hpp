@@ -132,17 +132,19 @@ struct Kernel {
     return N.value();
   }
 
-  // G = phi X^2 - c (y - mu)^2 with X = C y + sh |bi|, which has the sign of A(y) + sh beta for y > mu.
-  // Returns G 2^e with an exact sign, or NaN if the scaling that keeps the products in range loses bits.
-  // A tie at beta = 0 is resolved by the first-order term in |beta|, which would underflow: A(y) < 0,
-  // A(y) + beta > 0 for y = 2 and < 0 for y >= 3.
+  // G 2^e, G = phi X^2 - c (y - mu)^2, X = C y + sh |bi|, with the sign of A(y) + sh beta for y > mu; NaN if
+  // the scaling loses bits. The sign is exact for counts up to 2^105 and in g_sign_unit.
   double g_sign(DD y2, int sh, int& e, bool& tie) const noexcept {
     const double y = y2.h, yl = y2.l;
     const DD t = detail::two_sum(y, -mu);
     tie = false;
     e = 0;
     if (phi == 1.0 && abi > 0.0 && abi < 0x1p-300 && mu < 0x1p-300) return g_sign_small(y2, sh, e);
-    const bool tiny = abi > 0.0 && abi < 0x1p-800;
+    // For |bi| < 2^-100 the factor 1 - |bi| is below rounding; smaller counts are expanded in full
+    const bool unit = phi == 1.0 && abi > 0.0 && abi < 0x1p-100 && mu >= 0x1p-300 && y > 0x1p105 && y < kInf;
+    // Below this y the terms in beta, about |bi| y^2, are under 2^-60 of the value at beta = 0, 2 y mu - mu^2
+    if (unit && 0x1p60 * abi * y >= mu) return g_sign_unit(y2, sh, e);
+    const bool tiny = unit || (abi > 0.0 && abi < 0x1p-800);
     // G is homogeneous of degree 2 in (y, mu, sh |bi|) and of degree 1 in (phi, c)
     const int top = std::ilogb(std::max(std::max(std::max(y, mu), 1.0), sh ? abi : 0.0));
     int sc = (top > 200) ? 199 - top : 0;
@@ -167,6 +169,7 @@ struct Kernel {
       G.add_product(T, T, -1.0);
       const double g0 = G.value();
       if (g0 != 0.0) return g0;
+      // First-order term in |bi|: A(y) < 0, and A(y) + beta > 0 only for y = 2
       tie = true;
       return (sh == 1 && y == 2.0) ? 1.0 : -1.0;
     }
@@ -185,11 +188,8 @@ struct Kernel {
     return G.value();
   }
 
-  // The same at phi = 1 for mu and t = |bi| below 2^-300, where the terms of order 0 cancel and those
-  // of orders 1, 2 and 3 in (mu, t) decide in turn: a nonzero term is above 2^-159 relative to the
-  // largest product of its order for y <= 2^53, and the next order is below 2^-190 of it. For larger y a
-  // zero of order 1 needs t y near 2 mu, where a nonzero term is at least min(2^-106 t y, 2 t) y and
-  // the next order is about 3 mu^2.
+  // The same at phi = 1 for mu, t = |bi| < 2^-300, exact for y <= 2^105: the terms of order 0 cancel, and
+  // the first nonzero one of orders 1, 2 and 3 in (mu, t) decides.
   double g_sign_small(DD y, int sh, int& sc) const noexcept {
     int e = -std::ilogb(std::max(mu, abi));
     e += e % 2;
@@ -218,14 +218,55 @@ struct Kernel {
     return s * t * u * u;
   }
 
+  // The same at phi = 1 for t = |bi| < 2^-100, mu >= 2^-300 and an integer y > 2^105 with 2^60 t y >= mu, by
+  // expansion around the zero of D = 2 mu + 2 sh t - t y; a factor 1 - t is left out for bi > 0.
+  double g_sign_unit(DD y, int sh, int& e) const noexcept {
+    const double t = abi, k = (bi > 0.0) ? -1.0 : 3.0;
+    Expansion Y, D, G;
+    // Exact without scaling: every part is a multiple of 2^-1074
+    D.add(detail::two_prod(t, -y.l));
+    D.add(detail::two_prod(t, -y.h));
+    D.add(2.0 * mu);
+    D.add(2.0 * sh * t);
+    const double d = D.value();
+    const int em = std::ilogb(mu), ey = std::ilogb(y.h);
+    if (d != 0.0 && ey + std::ilogb(d) > 2 * em + 6) {
+      // |y D| > 32 mu^2 decides: the other terms are below 4 mu^2 + 2^-38 |y D|
+      e = -ey - std::ilogb(d);
+      const double yd = (bi > 0.0) ? y.h : y.h - 2.0 * mu;
+      return std::ldexp(yd, -ey) * std::ldexp(d, ey + e) + k * std::ldexp(mu, -em) * std::ldexp(mu, em + e);
+    }
+    // Here t y is near 2 mu. With mu^2 scaled to about 2^1000 no product leaves the range of double
+    e = 1000 - 2 * em;
+    const double u = std::ldexp(mu, 500 - em), v = std::ldexp(t, 500 - em);
+    for (int i = 0; i < D.n; ++i) D.c[i] = std::ldexp(D.c[i], e);
+    const DD u2 = detail::two_prod(u, u);
+    Y.add(y);
+    if (bi < 0.0) {
+      Y.add(-2.0 * mu);
+      G.add(detail::two_prod(-t, u2.l));
+      G.add(detail::two_prod(-t, u2.h));
+      if (sh) G.add(detail::two_prod(4.0 * v, u));
+    }
+    G.add_product(Y, D);
+    G.add(detail::two_prod(k, u2.l));
+    G.add(detail::two_prod(k, u2.h));
+    // Above 2^700 any other nonzero sum is a multiple of a number above t^2, which then decides only at 0
+    if (sh && y.h < 0x1p700) G.add(detail::two_prod(v, v));
+    const double g = G.value();
+    if (g != 0.0 || sh == 0) return g;
+    e = -2 * std::ilogb(t);
+    return std::ldexp(t, e / 2) * std::ldexp(t, e / 2);
+  }
+
   // Exponent of max(y, mu), raised where W is so large that W (y - mu) would overflow after scaling
   int excess_exponent(double y) const noexcept {
     return std::ilogb(std::max(y, mu)) + ((W.h > 0x1p700) ? std::ilogb(W.h) - 700 : 0);
   }
 
-  // A(y) (sh = 0) or A(y) + beta (sh = 1) with full relative accuracy and exact sign. The difference
+  // A(y) (sh = 0) or A(y) + beta (sh = 1) with full relative accuracy and the sign of g_sign. The difference
   // X - W (y - mu) is formed in double-double (error below 2^-98 X); where it cancels below 2^-30 X it
-  // is replaced by G / {phi (X + W (y - mu))}, whose numerator is exact. `lg` receives its logarithm.
+  // is replaced by G / {phi (X + W (y - mu))}, whose numerator is that of g_sign. `lg` receives its logarithm.
   // Above 1e60, y, mu and |bi| are multiplied by a power of 2 to keep the products in range.
   // y is an unevaluated sum of two doubles, so that the nodes of a block and counts above 2^53 are exact.
   double near(DD y2, int sh, double* lg = nullptr) const noexcept {
@@ -383,47 +424,51 @@ struct Kernel {
   }
 
   // Integer m belongs to the support iff m <= max(mu, 1) or phi (C m + |beta|)^2 > c (m - mu)^2. The
-  // sign is exact; at a tie the factor is zero and m is outside.
-  bool in_support(double m) const noexcept { return in_support(DD{m, 0.0}); }
-  bool in_support(DD m) const noexcept {
+  // sign is that of g_sign, exact for m <= 2^105; at a tie the factor is zero and m is outside.
+  // `known` is cleared where the sign cannot be formed.
+  bool in_support(double m, bool& known) const noexcept { return in_support(DD{m, 0.0}, known); }
+  bool in_support(DD m, bool& known) const noexcept {
     if (m.h <= 1.0 || detail::dd_minus(m, mu) <= 0.0) return true;
     int e;
     bool tie;
-    return g_sign(m, 1, e, tie) > 0.0;
+    double g = g_sign(m, 1, e, tie);
+    // Away from a cancellation the double-double value has the right sign
+    if (std::isnan(g)) g = near(m, 1);
+    if (std::isnan(g)) known = false;
+    return g > 0.0;
   }
 
-  // Largest count with positive probability: Inf for phi >= phi_min (b >= 0). Exact below 2^105, where
-  // every count is a sum of two doubles, and within 2^-104 relative above. `exact` is FALSE if the sign
-  // test leaves the range of doubles; the value is then a rounded lower bound.
+  // Largest count with positive probability, Inf for b >= 0: exact up to 2^105, within 2^-103 relative above.
+  // `exact` is FALSE if a sign cannot be formed; the value is then a rounded lower bound.
   DD support_end(bool& exact) const noexcept {
     exact = true;
     if (degenerate) return {0.0, 0.0};
     if (b >= 0.0) return {kInf, 0.0};
     const double lam = (a + be) / (-b), low = std::max(1.0, std::floor(mu));
-    if (lam <= 0x1p54 && mu < 0x1p53 && !in_support(0x1p53)) return {support_end_small(lam, low), 0.0};
-    int e;
-    bool tie;
-    if (lam < kInf && !std::isnan(g_sign(DD{lam, 0.0}, 1, e, tie))) {
+    if (lam <= 0x1p54 && mu < 0x1p53 && !in_support(0x1p53, exact)) {
+      const double end = exact ? support_end_small(lam, low, exact) : 0.0;
+      if (exact) return {end, 0.0};
+    } else if (exact && lam < kInf) {
       // Bracket by steps from the spacing of doubles at lam, then bisect
       const DD base{low, 0.0};
       DD lo{std::max(low, std::floor(lam)), 0.0}, hi = lo;
       double d = std::ldexp(1.0, std::max(0, std::ilogb(lam) - 52));
-      if (in_support(lo)) {
-        while (in_support(hi = detail::dd_shift(lo, d))) { lo = hi; d *= 2.0; }
+      if (in_support(lo, exact)) {
+        while (in_support(hi = detail::dd_shift(lo, d), exact)) { lo = hi; d *= 2.0; }
       } else {
         do {
           hi = lo;
           lo = detail::dd_shift(hi, -d);
           if (detail::dd_less(lo, base)) lo = base;
           d *= 2.0;
-        } while (!in_support(lo));
+        } while (!in_support(lo, exact));
       }
       const double unit = std::ldexp(1.0, std::max(0, std::ilogb(lam) - 104));
-      for (double n; (n = detail::dd_minus(DD{hi.h, 0.0}, lo.h) + (hi.l - lo.l)) > unit; ) {
+      for (double n; (n = detail::dd_minus(DD{hi.h, 0.0}, lo.h) + (hi.l - lo.l)) > unit && exact; ) {
         const DD mid = detail::dd_shift(lo, unit * std::floor(0.5 * n / unit));
-        (in_support(mid) ? lo : hi) = mid;
+        (in_support(mid, exact) ? lo : hi) = mid;
       }
-      return lo;
+      if (exact) return lo;
     }
     exact = false;
     return {std::max(low, std::floor(lam * (1.0 - 0x1p-48))), 0.0};
@@ -431,12 +476,12 @@ struct Kernel {
   double support_end() const noexcept { bool exact; return support_end(exact).h; }
 
   // The same for an end below 2^53; the relative error of lam is a few units of 2^-53
-  double support_end_small(double lam, double low) const noexcept {
+  double support_end_small(double lam, double low, bool& exact) const noexcept {
     // The threshold of m increases with m, so membership is monotone for m > mu: bracket from the
     // rounded solution of A(m) + beta = 0 and bisect on the exact sign
     double lo = std::min(std::max(low, std::ceil(lam) - 1.0), 0x1p53 - 1.0), hi, d = 1.0;
-    if (in_support(lo)) {
-      while (in_support(hi = std::min(lo + d, 0x1p53))) {
+    if (in_support(lo, exact)) {
+      while (in_support(hi = std::min(lo + d, 0x1p53), exact)) {
         lo = hi;
         d *= 2.0;
       }
@@ -445,11 +490,11 @@ struct Kernel {
         hi = lo;
         lo = std::max(low, hi - d);
         d *= 2.0;
-      } while (!in_support(lo));
+      } while (!in_support(lo, exact));
     }
     while (hi - lo > 1.0) {
       const double mid = std::floor(lo + 0.5 * (hi - lo));
-      (in_support(mid) ? lo : hi) = mid;
+      (in_support(mid, exact) ? lo : hi) = mid;
     }
     return lo;
   }
@@ -489,7 +534,7 @@ public:
   // is not resolved and is reported as capped.
   static constexpr double kMaxExact = 0x1p105;
   // Below it log P(k + 1) - log P(k) loses digits, since log P is rounded to a multiple of 2^-12 or more.
-  // Reached only if y or a is above 2^29, because the logarithms in log P are below 2^10
+  // Reached only if y or a is above 2^29: -log P grows by at most 768 per count and 711 per unit of a.
   static constexpr double kUnresolved = -0x1p40;
 
   // l + step for an integer step; below 2^52 the sum of doubles is exact
@@ -592,7 +637,8 @@ private:
   void add(DD k, double lp, double weight) noexcept {
     terms_ += 1.0;
     if ((++count_ & 1023u) == 0 && (detail::interrupted(1024) || terms_ > LAGRANGEDIST_MAX_TERMS)) capped_ = true;
-    if (lp == -kInf) return;
+    if (std::isnan(lp)) capped_ = true; // the sum is not known
+    if (std::isnan(lp) || lp == -kInf) return;
     bool largest = false;
     if (s_[0] == 0.0 || lp > lref) {
       largest = true;
@@ -625,9 +671,8 @@ private:
     err_ += std::exp(eb - lref);
   }
 
-  // log P at x = x.h + x.l. With f = log P, f(x) = f(x.h) - x.l J'(x.h) up to x.l^2 J''/2 and x.l times the
-  // derivative of the factor of exp(-J), at most (1/y + |th|/M + |b|/A) for A >= beta. If these are below
-  // 2^-54 the expansion is used, otherwise f is evaluated at x itself.
+  // log P is evaluated at the nodes x = x.h + x.l themselves, without rounding them to doubles: x.l enters
+  // through y - mu and, for b < 0, through A(y) and A(y) + beta.
 
   // Logarithm of a bound on the error of the 16-point rule on {l, ..., l + 2^m - 1}. A Gaussian rule
   // of degree 31 has error at most (4/3) 2^m 4^-31 S, S the maximum of |P| on the ellipse with foci at
@@ -646,7 +691,10 @@ private:
     const double s_xl = detail::stirling_rem(xl);
     double sup = kInf;
     if (Am > 0.0) {
-      const double jmin = (pl.d <= 0.0 && pr.d >= 0.0) ? 0.0 : std::min(k_.rate(pl), k_.rate(pr));
+      const bool straddle = pl.d <= 0.0 && pr.d >= 0.0;
+      const double rl = straddle ? 0.0 : k_.rate(pl), rr = straddle ? 0.0 : k_.rate(pr);
+      if (std::isnan(rl) || std::isnan(rr)) return kInf; // no bound without both end rates
+      const double jmin = std::min(rl, rr);
       const double ej = (eta / xl) * (a / Mm * eta) * (a / Am); // eta^2 max J'', ordered against overflow
       const double v = 0.5 * k_.log_rate_d2({xl, Am, Mm, 0.0}) - kLogSqrt2Pi - jmin + 0.5 * ej + s_xl
         + (be == 0.0 ? 0.0 : detail::stirling_rem(Am / be) + detail::stirling_rem(Mm / be));
@@ -776,6 +824,7 @@ private:
     double lr = -kInf;
     if (cc >= 0.5 || p.A >= be) {
       const double lp1 = k_.logpmf(detail::dd_shift(y2, 1.0));
+      if (std::isnan(lp1)) return kNaN;
       if (lp1 > -kInf) {
         lr = lp1 - lp + 1e-14 * (1.0 + std::max(std::fabs(lp), std::fabs(lp1)) + std::log1p(y));
         if (p.A + b > 0.0 && p.M + k_.th > 0.0) {
@@ -813,7 +862,7 @@ private:
     lr += jmax * std::log1p(1.0 / yk);
     // sum_{i=1}^{n} e^{i lr}, n = last - y, is at most 1/(e^{-lr} - 1) and at most n max(1, e^{n lr})
     const double n = count(y, last) - 1.0;
-    double T = (n < kInf) ? std::log(n) + std::max(0.0, n * lr) : kInf;
+    double T = (n < kInf) ? std::log(n) + std::max(n * lr, 0.0) : kInf;
     if (lr < 0.0) T = std::min(T, -std::log(std::expm1(-lr)));
     T += lp;
     return T <= le0 && (jmax < 2 || 2.0 * std::log(yk) + T <= std::log(1e-17 * s_[2]) + lref);
@@ -854,6 +903,12 @@ struct Law {
   Law(double mu, double phi, double beta, bool truncate, int t_cap = -1, bool normalize_now = true) noexcept {
     k.make(mu, phi, beta);
     if (k.degenerate) { last = {0.0, 0.0}; xm = 0.0; return; }
+    last = k.support_end(closed);
+    if (truncate && t_cap > 0 && last.h > t_cap) {
+      last = {static_cast<double>(t_cap), 0.0};
+      closed = true;
+    }
+    xm = last.h;
     if (!(std::isfinite(k.lp0) && k.a < kInf && mu * k.W.h < kInf)) { // a = mu w or mu W overflows
       log_z = kNaN;
       proper = truncate || !(k.b < 0.0);
@@ -862,18 +917,11 @@ struct Law {
       if (k.b < 0.0 && k.w > 4.0) zero_from = std::max(2.0, std::max(k.mu, 1.0) * (1.0 + 4.0 / k.w + 0x1p-50));
       return;
     }
-    last = k.support_end(closed);
-    xm = last.h;
     if (!truncate) {
       // Within 16 units in the last place of phi_min, the rounding of phi obtained from other
       // parameters, the product formula sums to 1 to double precision and is a law
       proper = !(k.b < 0.0) || -k.b * k.K <= 16.0 * std::numeric_limits<double>::epsilon() * (k.c.h + k.abi);
       return;
-    }
-    if (t_cap > 0 && xm > t_cap) {
-      xm = static_cast<double>(t_cap);
-      last = {xm, 0.0};
-      closed = true;
     }
     if (xm < kInf && normalize_now) normalize();
   }
@@ -891,7 +939,7 @@ struct Law {
   // The same for y <= xm when lp = k.logpmf(y) is known
   double normalized(double y, double lp) const noexcept {
     if (y == top) return lp_top;
-    return (xm < kInf && proper) ? std::min(0.0, lp - log_z) : lp;
+    return (xm < kInf && proper) ? std::min(lp - log_z, 0.0) : lp; // in this order NaN is kept
   }
 
   // y <= last count; where that is not known exactly the mass function decides
@@ -998,7 +1046,7 @@ private:
   }
 
   double finish(const LawSum& s) const noexcept {
-    return s.capped() ? kNaN : std::min(0.0, s.log_value() - log_z);
+    return s.capped() ? kNaN : std::min(s.log_value() - log_z, 0.0);
   }
 
   // Sum over 0..xm. Terms are held relative to the largest one, since the log-probability at floor(mu)

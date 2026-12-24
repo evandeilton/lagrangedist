@@ -63,10 +63,11 @@ NumericVector dqpd2_cpp(const NumericVector& x,
 
   int non_int_flag = 0;
   int nan_domain_flag = 0;
+  int nan_flag = 0;
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
     if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
@@ -102,12 +103,14 @@ NumericVector dqpd2_cpp(const NumericVector& x,
     } else {
       lp = (rx == (kind == qpd2::LawKind::at_zero ? 0.0 : static_cast<double>(ni))) ? 0.0 : R_NegInf;
     }
+    if (std::isnan(lp)) nan_flag = 1;
     pout[i] = log_p ? lp : std::exp(lp);
   }
 
   scope.finish();
   warn_nonint(x, non_int_flag);
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
+  if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
 
@@ -261,7 +264,11 @@ IntegerVector rqpd2_cpp(int n_draws,
         continue;
       }
       qpd2::AliasTable tbl;
-      tbl.build(ni, pi, si, ri);
+      if (!tbl.build(ni, pi, si, ri)) {
+        for (int i : idx) pout[i] = NA_INTEGER;
+        na_flag = 1;
+        continue;
+      }
       #ifdef _OPENMP
       #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) if(n_threads > 1 && m > 2048)
       #endif
@@ -298,7 +305,9 @@ IntegerVector rqpd2_cpp(int n_draws,
       pout[i] = NA_INTEGER;
       na_flag = 1;
     } else if (kind == qpd2::LawKind::regular) {
-      pout[i] = qpd2::qpd2_rng_inversion_u(pu[i], ni, pi, si, ri);
+      const int v = qpd2::qpd2_rng_inversion_u(pu[i], ni, pi, si, ri);
+      pout[i] = (v < 0) ? NA_INTEGER : v;
+      if (v < 0) na_flag = 1;
     } else {
       pout[i] = (kind == qpd2::LawKind::at_zero) ? 0 : ni;
     }
