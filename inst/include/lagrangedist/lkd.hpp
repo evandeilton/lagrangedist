@@ -13,8 +13,6 @@
 namespace lagrangedist {
 namespace lkd {
 
-using detail::LinearProdEval;
-using detail::eval_linear_prod;
 using detail::log_sum_exp2;
 using detail::log1m_exp;
 using detail::CompensatedSum;
@@ -31,32 +29,36 @@ inline double psi(double beta) noexcept {
   return std::log1p(-beta) / beta;
 }
 
-// Smooth psi'(beta)
-inline double dpsi(double beta) noexcept {
-  if (std::abs(beta) < 1e-3) {
-    // -sum_{k=0}^8 (k+1)/(k+2) * beta^k via Horner's method
-    return -0.5 + beta * (-2.0 / 3.0 + beta * (-0.75 + beta * (-0.8
-           + beta * (-5.0 / 6.0 + beta * (-6.0 / 7.0 + beta * (-7.0 / 8.0
-           + beta * (-8.0 / 9.0 + beta * (-0.9))))))));
-  }
-  return -(beta + (1.0 - beta) * std::log1p(-beta)) / (beta * beta * (1.0 - beta));
+// {atanh(v) / v - 1} / v^2 for |v| <= 1/4; below v^2 = 1e-17 the next term, 3 v^2 / 5 of the value, is under rounding
+inline double atanh_ratio(double v) noexcept {
+  const double v2 = v * v;
+  return (v2 < 1e-17) ? 1.0 / 3.0 : detail::atanh_series(v) / v2;
 }
 
-// Smooth psi''(beta) — 12-term Horner Taylor for |beta| < 1e-2 (eliminates beta^3 cancellation)
-inline double d2psi(double beta) noexcept {
-  if (std::abs(beta) < 1e-2) {
-    // -sum_{k=0}^{11} (k+1)(k+2)/(k+3) * beta^k
-    double acc = -12.0 * 13.0 / 14.0;
-    for (int k = 10; k >= 0; --k) {
-      const double dk = static_cast<double>(k);
-      acc = acc * beta - ((dk + 1.0) * (dk + 2.0) / (dk + 3.0));
-    }
-    return acc;
+// S = atanh(V) / V - 1 at V = beta v, with S / beta and S / beta^2, which stay finite as beta -> 0
+struct AtanhTerm { double s0, s1, s2; };
+
+// `ox` = (1 - V) / (1 + V). The closed form loses at most 1 / S = 46 roundings for |V| >= 1/4.
+inline AtanhTerm atanh_term(double beta, double v, double ox) noexcept {
+  const double V = beta * v;
+  if (std::abs(V) < 0.25) {
+    const double r = atanh_ratio(V), s1 = v * V * r;
+    return {beta * s1, s1, v * v * r};
   }
+  const double s = -std::log(ox) / (2.0 * V) - 1.0;
+  return {s, s / beta, s / beta / beta};
+}
+
+// psi'(beta) = {2 S / beta - 1 / (1 - beta)} / (2 - beta), S = atanh(V) / V - 1 at V = beta / (2 - beta)
+inline double dpsi(double beta) noexcept {
   const double omb = 1.0 - beta;
-  const double b2 = beta * beta;
-  const double num = beta * (2.0 - 3.0 * beta) + 2.0 * omb * omb * std::log1p(-beta);
-  return num / (b2 * beta * omb * omb);
+  return (2.0 * atanh_term(beta, 1.0 / (2.0 - beta), omb).s1 - 1.0 / omb) / (2.0 - beta);
+}
+
+// psi''(beta) = -{4 S / beta^2 + 1 / (1 - beta)^2} / (2 - beta), two terms of the same sign
+inline double d2psi(double beta) noexcept {
+  const double omb = 1.0 - beta;
+  return -(4.0 * atanh_term(beta, 1.0 / (2.0 - beta), omb).s2 + 1.0 / omb / omb) / (2.0 - beta);
 }
 
 // Exact involution symmetry: P(Y=y | mu, phi, beta) == P(Y=y | mu, phi, -beta/(1-beta))
@@ -240,7 +242,7 @@ inline int first_count(int last, double mu, double b, double beta,
   return 0;
 }
 
-// Smallest factor f of the last count, which vanishes at a support change, with its gradient and its Hessian
+// Factor f of the last count, which vanishes at a support change, with its gradient and its Hessian
 // (mumu, muphi, mubeta, phiphi, phibeta, betabeta)
 struct VanishingFactor {
   double f, g[3], h[6];
@@ -248,154 +250,228 @@ struct VanishingFactor {
 
 // Derivatives of f = r w + const with df/dbeta given, r = mu - y
 inline VanishingFactor linear_factor(double f, double r, double w, double f_beta, double phi, double omb) noexcept {
-  return {f, {w, -r * w / (2.0 * phi), f_beta},
-          {0.0, -w / (2.0 * phi), -w / (2.0 * omb), r * (3.0 * w / (4.0 * phi * phi)),
-           r * (w / (4.0 * phi * omb)), -r * (w / (4.0 * omb * omb))}};
+  const double wp = 0.5 * w / phi;
+  return {f, {w, -r * wp, f_beta},
+          {0.0, -wp, -w / (2.0 * omb), r * (1.5 * wp / phi), r * (0.5 * wp / omb), -r * (w / (4.0 * omb * omb))}};
 }
 
-// TRUE when centered_sums uses the closed form for E + h i, i = 0, ..., n. It loses about (E / (h n))^3 roundings, so
-// the ratio is limited to 1, or to 10 for long sums, where pairs are slow; this only affects cost and digits.
-inline bool centered_closed(double E, double h, int n) noexcept {
-  return h == 0.0 || (n >= 32 && E < h * (n + 1.0) * (n < 1000 ? 1.0 : 10.0));
+// c = (A + beta y / 2) / sqrt(1 - beta) = (2 - beta) y / {2 sqrt(1 - beta)} - (y - mu) / sqrt(phi). It is unchanged by
+// beta -> -beta / (1 - beta), so that its first derivative in beta has a factor beta.
+inline VanishingFactor center_factor(double c, double y, double mu, double phi, double beta, double omb) noexcept {
+  const double rp = 1.0 / std::sqrt(phi), ro = 0.25 * y / std::sqrt(omb), hr = 0.5 * (y - mu);
+  return {c, {rp, hr * rp / phi, beta * ro / omb},
+          {0.0, -0.5 * rp / phi, 0.0, -1.5 * hr * rp / phi / phi, 0.0, 0.5 * (2.0 + beta) * ro / omb / omb}};
 }
 
-// Sums over f_j = A + beta j, j = 1, ..., y - 1, of (j - y/2)^s / f_j^r, stored as s_rs, for b < 0 and y >= 2.
-// E > 0 is the smallest f_j, the others are E + |beta| i, i = 1, ..., y - 2; `without_E` leaves its term out.
-inline LinearProdEval centered_sums(double E, double beta, int y, int order, bool without_E) noexcept {
-  const double h = std::abs(beta), sg = (beta < 0.0) ? -1.0 : 1.0, m = 0.5 * (static_cast<double>(y) - 2.0);
-  LinearProdEval s{true, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-  const double i1 = without_E ? 0.0 : 1.0 / E;
-  const int n = y - 2;
-  if (h == 0.0) {
-    const double v = 1.0 / E, k = without_E ? 2.0 * m : 2.0 * m + 1.0;
-    s.s10 = k * v;
-    s.s20 = s.s10 * v;
-    s.s22 = m * (2.0 * m + 1.0) * (m + 1.0) / 3.0 * v * v;
-    if (without_E) { s.s11 = m * v; s.s21 = s.s11 * v; s.s22 -= m * m * v * v; }
-    return s;
+// f_1 f_2 / (1 - beta) = c^2 - beta^2 / {4 (1 - beta)}, the product of the two factors of y = 3, of value f
+inline VanishingFactor pair_factor(double f, const VanishingFactor& c, double beta, double omb) noexcept {
+  VanishingFactor v{f, {}, {}};
+  for (int i = 0, k = 0; i < 3; ++i) {
+    v.g[i] = 2.0 * c.f * c.g[i];
+    for (int j = i; j < 3; ++j, ++k) v.h[k] = 2.0 * (c.g[i] * c.g[j] + c.f * c.h[k]);
   }
-  if (centered_closed(E, h, n)) {
-    const LinearProdEval t = eval_linear_prod(E, h, n + 1, order);
-    s.valid = t.valid;
-    s.s10 = i1 + t.s10;
-    s.s11 = sg * ((t.s11 - m * t.s10) - m * i1);
-    s.s20 = i1 * i1 + t.s20;
-    s.s21 = sg * ((t.s21 - m * t.s20) - m * i1 * i1);
-    s.s22 = m * (m * t.s20 - 2.0 * t.s21) + t.s22 + m * i1 * (m * i1);
-    return s;
+  v.g[2] -= 0.25 * beta * (2.0 - beta) / omb / omb;
+  v.h[5] -= 0.5 / omb / omb / omb;
+  return v;
+}
+
+// Polynomial sum c_k s^k with its divided difference between s and t
+struct PolyDiff { double value, diff; };
+template <int n>
+inline PolyDiff poly_diff(const double (&c)[n], double s, double t) noexcept {
+  double v = c[n - 1], d = 0.0;
+  for (int k = n - 2; k >= 0; --k) {
+    d = d * t + v;
+    v = v * s + c[k];
   }
-  // The factors i and n - i have opposite weights -d and d, d = n/2 - i, so each pair is a difference with
-  // a known sign: the sums vanish with beta although their terms are of order 1/E
-  for (int i = 0; 2 * i <= n; ++i) {
-    const double d = m - i, v1 = (i == 0) ? i1 : 1.0 / (E + h * i), v2 = 1.0 / (E + h * (n - i));
-    if (2 * i == n) {
-      s.s10 += v1;
-      s.s20 += v1 * v1;
-    } else if (i == 0 && without_E) {
-      s.s10 += v2; s.s11 += d * v2;
-      s.s20 += v2 * v2; s.s21 += d * v2 * v2; s.s22 += d * v2 * (d * v2);
-    } else {
-      const double u = 2.0 * d * v1 * (d * h * v2);
-      s.s10 += v1 + v2; s.s11 -= u;
-      s.s20 += v1 * v1 + v2 * v2; s.s21 -= u * (v1 + v2); s.s22 += d * v1 * (d * v1) + d * v2 * (d * v2);
+  return {v, d};
+}
+
+// Differences between z = A / beta and N = z + y of the derivatives of s, the remainder of Stirling's formula:
+// d1 = N^2 {s'(N) - s'(z)} / beta and d2 = N^3 {s''(z) - s''(N)} / beta, both positive and finite at beta = 0.
+// With u = M / A, r1 and r2 are what remains of d1 and d2 without h (u + 1) / 12 and h (u^2 + u + 1) / 6.
+struct StirlingDiff { double d1, d2, r1, r2, h; };
+inline StirlingDiff stirling_diff(double A, double M, double y, double beta) noexcept {
+  // s'(x) = -1 / (12 x^2) - sum c1_k x^(-2k-4) and s''(x) = 1 / (6 x^3) + sum c2_k x^(-2k-5), from B_2k / (2k) and
+  // B_2k; from x = 10 on the terms left out are below rounding
+  static const double c1[11] = {-1.0 / 120, 1.0 / 252, -1.0 / 240, 1.0 / 132, -691.0 / 32760, 1.0 / 12,
+    -3617.0 / 8160, 43867.0 / 14364, -174611.0 / 6600, 77683.0 / 276, -236364091.0 / 65520};
+  static const double c2[11] = {-1.0 / 30, 1.0 / 42, -1.0 / 30, 5.0 / 66, -691.0 / 2730, 7.0 / 6,
+    -3617.0 / 510, 43867.0 / 798, -174611.0 / 330, 854513.0 / 138, -236364091.0 / 2730};
+  StirlingDiff out{0.0, 0.0, 0.0, 0.0, 0.0};
+  const bool shift = A < 10.0 * beta;
+  if (shift) {
+    // s'(x + 1) - s'(x) = 2 o [1 / {4 x (x + 1)} - S(o)], o = 1 / (2 x + 1), S(o) = atanh(o) / o - 1, and
+    // s''(x) - s''(x + 1) = 1 / {2 x^2 (x + 1)^2}
+    const double z = A / beta, N = M / beta;
+    int n = 0;
+    for (; z + n < 10.0 && n < y; ++n) {
+      const double x = z + n, o = 1.0 / (2.0 * x + 1.0), p = x * (x + 1.0);
+      out.d1 += 2.0 * o * (0.25 / p - ((o < 0.25) ? detail::atanh_series(o) : std::atanh(o) / o - 1.0));
+      out.d2 += 0.5 / (p * p);
     }
-    if ((i & 0xFFFFF) == 0xFFFFF && detail::interrupted(65536u)) { s.valid = false; return s; }
+    out.d1 *= N * (N / beta);
+    out.d2 *= N * N * (N / beta);
+    A += beta * n;
+    y -= n;
   }
-  s.s11 *= sg;
-  s.s21 *= sg;
-  return s;
+  if (y > 0.0) {
+    const double tz = (beta / A) * (beta / A), tn = (beta / M) * (beta / M), u = M / A, h = y / A;
+    const double u1 = u + 1.0, u2 = u * u + u + 1.0;
+    if (beta > 0.0) { // else r1 = r2 = 0
+      const PolyDiff p = poly_diff(c1, tz, tn), q = poly_diff(c2, tz, tn);
+      out.r1 = h * u1 * ((tz + tn) * p.value + tn * tn * p.diff);
+      out.r2 = h * (u2 * (tz * q.value) + tn * u1 * (q.value + tn * q.diff));
+    }
+    out.d1 += h * u1 * (1.0 / 12.0) + out.r1;
+    out.d2 += h * u2 * (1.0 / 6.0) + out.r2;
+    out.h = h;
+  }
+  if (shift) { // the leading parts are not those of A and M
+    out.r1 = out.d1;
+    out.r2 = out.d2;
+    out.h = 0.0;
+  }
+  return out;
 }
 
-// Log-PMF and derivatives in (mu, phi, beta) (Theorem 6). log(a) is left out for y >= 1 if log_a = FALSE, and
-// log(E), E the smallest factor, if `last` is given (b < 0, y >= 2), which receives E and its derivatives.
+template <typename T>
+inline bool finite_derivs(const T& d, int order) noexcept {
+  if (!(std::isfinite(d.g_mu) && std::isfinite(d.g_phi) && std::isfinite(d.g_beta))) return false;
+  return order <= 1 || (std::isfinite(d.h_mumu) && std::isfinite(d.h_muphi) && std::isfinite(d.h_mubeta)
+    && std::isfinite(d.h_phiphi) && std::isfinite(d.h_phibeta) && std::isfinite(d.h_betabeta));
+}
+
+// Log-PMF and derivatives in (mu, phi, beta), invalid if a derivative is out of the range of doubles. For y >= 1 the
+// derivatives leave out log(mu / sqrt(phi)) if log_a = FALSE. For the last count y >= 2 of a finite support `last` can
+// receive the factor of P(y) that vanishes at the support end, whose logarithm is then left out: all of f_1, ..., f_{y-1}
+// for y <= 3, the smallest one for y >= 4 and A < beta, and none (f = 0) for y >= 4 and A >= beta.
+// The odd derivatives in beta have an explicit factor beta, except for A < beta, where P(y) without the factor is
+// itself O(beta^(y - 2)), y >= 4.
 inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a = true,
                              VanishingFactor* last = nullptr) noexcept {
-  const double mu = kernel.mu, phi = kernel.phi, beta = kernel.bi;
+  const double mu = kernel.mu, phi = kernel.phi;
   ObsDerivs out{};
   out.valid = false;
   out.ll = -std::numeric_limits<double>::infinity();
 
-  const double omb = 1.0 - beta;
-  const double w = std::sqrt(omb / phi);
-  const double a = mu * w;
-  const double b = omb - w;
   const double dy = static_cast<double>(y);
-  double A = a + b * dy;
-  const double psib = psi(beta);
   const double ind1 = (y >= 1 && log_a) ? 1.0 : 0.0;
-
-  out.ll = kernel.logpmf(dy);
+  Kernel::Point pt{0.0, 0.0, 0.0, 0.0};
+  out.ll = kernel.logpmf(dy, &pt);
   if (std::isnan(out.ll)) return out;
-  if (out.ll == -std::numeric_limits<double>::infinity() && y >= 2) return out;
   if (order <= 0) {
-    out.valid = true;
+    out.valid = y <= 1 || out.ll != -std::numeric_limits<double>::infinity();
     return out;
   }
+  // The kernel of a point mass does not hold beta, on which the derivatives at y >= 1 depend
+  if (y >= (kernel.degenerate ? 1 : 2) && out.ll == -std::numeric_limits<double>::infinity()) return out;
 
-  // Partial derivatives in (mu, phi, beta) of w = sqrt((1 - beta) / phi) and A = (mu - y) w + (1 - beta) y,
-  // from dw/dphi = -w / (2 phi) and dw/dbeta = -w / {2 (1 - beta)}
-  const double dw_dphi = -w / (2.0 * phi);
-  const double dw_dbeta = -w / (2.0 * omb);
-  const double mmy = mu - dy;
-  const double dA_dmu = w;
-  const double dA_dphi = mmy * dw_dphi;
-  double dA_dbeta = mmy * dw_dbeta - dy;
-  const double d2A_dphi2 = mmy * (3.0 * w / (4.0 * phi * phi));
-  const double d2A_dphibeta = mmy * (w / (4.0 * phi * omb));
-  const double d2A_dbeta2 = mmy * (-w / (4.0 * omb * omb));
-
-  // Sums over the factors f_j = A + beta j: s10 of 1/f, s20 of 1/f^2, g1 of f'/f, g3 of f'^2/f^2 and
-  // g2 of f'/f^2 + 1/{2 (1 - beta) f}, f' = df/dbeta
-  double s10 = 0.0, s20 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
-  if (y >= 2 && kernel.b < 0.0) {
-    // The kernel holds A + beta for beta >= 0 and {A + (y - 1) beta} / (1 - beta) for beta < 0, with full
-    // relative accuracy and the sign of the support test
-    const double j0 = (beta < 0.0) ? dy - 1.0 : 1.0, E = kernel.K * kernel.near(DD{dy, 0.0}, 1);
+  const double be = kernel.be, om = kernel.om, w = kernel.w, rw = (dy - mu) * w, tb = 2.0 - be;
+  const bool fold = kernel.bi < 0.0; // the stored beta is then -beta / (1 - beta), with derivative -om^2
+  // C1 = d log P / dA, S2 / den^2 = sum of 1 / f_j^2, D = om dC1/dbeta - C1 / 2, g = om d log P / dbeta,
+  // h = om^2 d^2 log P / dbeta^2, or h - 2 g if `fold`
+  double C1, S2 = 0.0, den = 1.0, D, g, h;
+  double E = 1.0;
+  if (y >= 2) {
+    // A + beta with full relative accuracy and the sign of the support test
+    E = (kernel.b < 0.0 && (y <= 3 || pt.A < be)) ? kernel.near(DD{dy, 0.0}, 1) : pt.A + be;
     if (!(E > 0.0)) return out;
-    A = E - j0 * beta;
-    // f' = (j - y/2) - q, q = A / {2 (1 - beta)}, from A = (1 - beta) y - (y - mu) w
-    const double q = A / (2.0 * omb);
-    dA_dbeta = -0.5 * dy - q;
-    const LinearProdEval ev = centered_sums(E, beta, y, order, last != nullptr);
-    if (!ev.valid) return out;
-    s10 = ev.s10;
-    s20 = ev.s20;
-    g1 = ev.s11 - q * ev.s10;
-    g2 = ((2.0 - beta) * ev.s21 + 0.5 * beta * dy * ev.s20) / (2.0 * omb);
-    g3 = ev.s22 - 2.0 * q * ev.s21 + q * q * ev.s20;
-    if (last) *last = linear_factor(E, mmy, w, (j0 - 0.5 * dy) - q, phi, omb);
-  } else if (y >= 2) {
-    const LinearProdEval ev = eval_linear_prod(A, beta, y, order);
-    if (!ev.valid) return out;
-    s10 = ev.s10;
-    s20 = ev.s20;
-    g1 = dA_dbeta * ev.s10 + ev.s11;
-    g2 = (dA_dbeta * ev.s20 + ev.s21) + ev.s10 / (2.0 * omb);
-    g3 = dA_dbeta * dA_dbeta * ev.s20 + 2.0 * dA_dbeta * ev.s21 + ev.s22;
   }
-  out.valid = true;
+  const bool split = last && y >= 2 && (y <= 3 || pt.A < be);
+  // Next to the end of the range of doubles the factor beta of the odd derivatives is scaled, up to the last product
+  const double up = (be < 0x1p-800 && E > 0x1p-600) ? 0x1p200 : 1.0, bs = be * up;
+  if (y <= 2 || (y == 3 && split)) {
+    // log P = log(a) + A psi(beta) + sum of log f_j + const, A = (1 - beta) y - w (y - mu)
+    const AtanhTerm t = atanh_term(be, 1.0 / tb, om);
+    const double q0 = 0.25 - om * t.s2;
+    C1 = -2.0 * (1.0 + t.s0) / tb; // psi(beta)
+    D = (up == 1.0) ? t.s1 : bs * t.s2;
+    g = -rw * D - dy * (2.0 * bs * q0 / tb);
+    h = -rw * (0.5 / tb - t.s2 * (om * (2.0 / tb + 1.0) - 0.5 * be)) + dy * (4.0 * om * q0 / tb - 0.5);
+    if (y == 2 && !split) {
+      // dE/dbeta = -A / {2 (1 - beta)}, so that 1 / {2 (1 - beta)} + (dE/dbeta) / E = beta / {2 (1 - beta) E}
+      const double A1 = 1.0 - be / E, us = bs / E;
+      C1 += 1.0 / E;
+      S2 = 1.0;
+      den = E;
+      D -= 0.5 * us / E;
+      g += 0.5 * us;
+      h += 0.25 * (2.0 - A1 * A1 + rw / E);
+    }
+    if (fold) h -= 2.0 * (g / up);
+  } else if (pt.A >= be) {
+    // Stirling form: q = A / M, e1 = w (y - mu) / M, x = beta e1 / (1 - beta), 1 - x = q / (1 - beta)
+    const double M = pt.M, A = pt.A, q = A / M, Y = dy / M, e1 = rw / M, e = e1 / om, x = be * e;
+    const double ox = q / om, vb = e / (2.0 - x), v = 1.0 - 0.5 * x, k1 = om * v + 0.5 * be;
+    const double iN = be / M, xs = bs * e, iNs = bs / M;
+    const AtanhTerm t = atanh_term(be, vb, ox);
+    const StirlingDiff s = stirling_diff(A, M, dy, be);
+    const double s1 = (up == 1.0) ? t.s1 : bs * t.s2, Yq = Y / q;
+    C1 = 2.0 * vb * (1.0 + t.s0) + iN * iN * s.d1 - 0.5 * (1.0 / M + 1.0 / A);
+    S2 = dy / q - 0.5 * (1.0 + 1.0 / (q * q)) + iN * be * s.d2;
+    den = M;
+    D = vb * (0.5 * xs * Y / ox - tb * s1) - 0.25 * iNs * (Yq * (e1 + Y * q) / q)
+      - iNs / M * ((om + 0.5 * be) * s.d1 - om * v * s.d2);
+    const double ga = 0.25 * bs * e1 * Yq - rw * s1;
+    g = ga - iNs * (om * v * s.d1);
+    h = 0.25 * Yq * e1 * ((k1 - 0.5 * om * x) + be * Y * v / ox)
+      - rw * (0.25 * e1 * e / ox - 2.0 * om * t.s2 + 0.5 * vb * (0.5 * x / ox - t.s0));
+    if (fold) {
+      // Joined with those of g, the terms in d1 and d2 have leading parts that cancel in closed form
+      h -= 2.0 * (ga / up);
+      h += om / M * (v * (2.0 * s.r1 - om * v * s.r2) + 0.25 * be * x * s.d1
+        - s.h * v / 6.0 * (0.5 * (1.0 / q + 1.0) * x / ox + om * v));
+    } else {
+      h += om / M * ((om * (v * v + v) + 0.5 * x * k1) * s.d1 - om * v * v * s.d2);
+    }
+  } else {
+    // A < beta: Gamma(A / beta + 2) is kept, so that the pole enters only through beta / E
+    const double z = pt.A / be, N = dy + z, x = rw / (om * N), v = 1.0 - 0.5 * x, k1 = om * v + 0.5 * be;
+    const double iE = split ? 0.0 : be / E, m = dy - (split ? 2.0 : 1.0), T = om * (N / be) * v;
+    const double lom = fold ? -std::log1p(-kernel.bi) : std::log1p(-kernel.bi);
+    const double s1 = iE + (detail::digamma_cpp(N) - detail::digamma_cpp(z + 2.0)) + lom;
+    const double s2 = iE * iE + (detail::trigamma_cpp(z + 2.0) - detail::trigamma_cpp(N));
+    C1 = s1 / be;
+    S2 = s2;
+    den = be;
+    D = (T * s2 - (s1 * (om + 0.5 * be) / be + 1.0)) / be;
+    g = om * m / be - T * s1 - (z + 0.5);
+    h = om * (N / be) * ((om * (v * v + v) + 0.5 * x * k1) * C1) - T * T * s2 + 2.0 * T
+      - (om / be) * (om / be) * m - (z + 0.5);
+    if (fold) h -= 2.0 * g;
+  }
 
-  const double dpsib = dpsi(beta);
-  const double C1 = psib + s10;
-
-  // 1st derivatives wrt (mu, phi, beta)
-  out.g_mu = ind1 / mu + dA_dmu * C1;
-  out.g_phi = ind1 * (dw_dphi / w) + dA_dphi * C1; // dw_dphi / w = -1/(2*phi)
-  out.g_beta = ind1 * (dw_dbeta / w) + dA_dbeta * psib + A * dpsib + g1;
-
-  if (order <= 1) return out;
-
-  const double d2psib = d2psi(beta);
-
-  // Hessian of ind1 log(a) + A psi(beta) + sum log(f_j); that of log(a) is diagonal. Since d2A/(dx dbeta) =
-  // -(dA/dx) / {2 (1 - beta)} for x = mu, phi, g2 holds both terms of the sums.
-  out.h_mumu = -(ind1 / mu) / mu - dA_dmu * dA_dmu * s20; // mu * mu can underflow
-  out.h_muphi = dw_dphi * C1 - dA_dmu * dA_dphi * s20;
-  out.h_mubeta = dw_dbeta * psib + dA_dmu * dpsib - dA_dmu * g2;
-  out.h_phiphi = ind1 / (2.0 * phi * phi) + d2A_dphi2 * C1 - dA_dphi * dA_dphi * s20;
-  out.h_phibeta = d2A_dphibeta * psib + dA_dphi * dpsib - dA_dphi * g2;
-  out.h_betabeta = -ind1 / (2.0 * omb * omb) + d2A_dbeta2 * C1 + 2.0 * dA_dbeta * dpsib + A * d2psib - g3;
-
+  // dA/dphi = w (y - mu) / (2 phi)
+  const double Ap = 0.5 * rw, ws = w / den, As = Ap / den;
+  out.g_mu = ind1 / mu + w * C1;
+  out.g_phi = (Ap * C1 - 0.5 * ind1) / phi;
+  out.g_beta = (fold ? -om * g : g / om) / up;
+  if (split) {
+    const double omb = kernel.c.h;
+    if (y <= 3) {
+      *last = center_factor((E + (0.5 * dy - 1.0) * be) / std::sqrt(om), dy, mu, phi, kernel.bi, omb);
+      if (y == 3) *last = pair_factor(E / om * (E + be), *last, kernel.bi, omb);
+    } else {
+      // Smallest factor in the parameters as supplied, f_1 or f_{y - 1}: f' = (j - y/2) - A / {2 (1 - beta)}
+      const double j0 = fold ? dy - 1.0 : 1.0, F = kernel.K * E;
+      *last = linear_factor(F, mu - dy, kernel.W.h, (j0 - 0.5 * dy) - (F - j0 * kernel.bi) / (2.0 * omb), phi, omb);
+      if (fold) out.g_beta += om;
+    }
+    if (!(last->f > 0.0)) return out;
+  }
+  if (order >= 2) {
+    out.h_mumu = -(ind1 / mu) / mu - ws * S2 * ws; // mu * mu and 1 / den^2 can underflow
+    out.h_muphi = -0.5 * w / phi * (C1 + rw / den * (S2 / den));
+    out.h_mubeta = (fold ? -om * (w * D) : w * D / om) / up;
+    out.h_phiphi = (0.5 * ind1 - 1.5 * Ap * C1 - As * S2 * As) / phi / phi;
+    double apD = Ap * D;
+    apD = (std::fabs(apD) < 1e-290) ? Ap / phi * D : apD / phi; // Ap * D can underflow where phi is small
+    out.h_phibeta = (fold ? -om * apD : apD / om) / up;
+    out.h_betabeta = fold ? om * om * h : h / om / om;
+    if (split && fold && y > 3) out.h_betabeta += om * om;
+  }
+  out.valid = finite_derivs(out, order);
   return out;
 }
 
@@ -421,7 +497,7 @@ struct FactorTerms {
   double g[3], d[3], c[6];
 };
 
-// Terms of the smallest factor E of a last count that is not observed, bounded as E -> 0
+// Terms of the vanishing factor E of a last count that is not observed, bounded as E -> 0
 inline FactorTerms last_factor_terms(const VanishingFactor& E, double kappa) noexcept {
   FactorTerms t{};
   for (int i = 0, k = 0; i < 3; ++i) {
@@ -431,14 +507,13 @@ inline FactorTerms last_factor_terms(const VanishingFactor& E, double kappa) noe
   return t;
 }
 
-// Terms of a = mu w, common to the counts y >= 1; pm = p / mu, q1 = Q / mu, q2 = Q / mu^2, `observed` if y >= 1.
-// The Hessian of log(a) is diagonal, so that only p Q l l', l its gradient, is left off the diagonal.
-inline FactorTerms first_factor_terms(double phi, double omb, double pm, double q1, double q2, double p, double Q,
+// Terms of mu / sqrt(phi), common to the counts y >= 1; pm = p / mu, q1 = Q / mu, q2 = Q / mu^2, `observed` if y >= 1.
+// The Hessian of its logarithm is diagonal, so that only p Q l l', l the gradient, is left off the diagonal.
+inline FactorTerms first_factor_terms(double phi, double pm, double q1, double q2, double p, double Q,
                                       bool observed) noexcept {
-  const double lp = -0.5 / phi, lb = -0.5 / omb, s = observed ? -Q : p;
-  return {{pm, p * lp, p * lb}, {observed ? -q1 : pm, s * lp, s * lb},
-          {observed ? (1.0 + p) * q2 : -pm * pm, p * q1 * lp, p * q1 * lb,
-           (2.0 * s + p * Q) * lp * lp, p * Q * lp * lb, (p * Q - 2.0 * s) * lb * lb}};
+  const double lp = -0.5 / phi, s = observed ? -Q : p;
+  return {{pm, p * lp, 0.0}, {observed ? -q1 : pm, s * lp, 0.0},
+          {observed ? (1.0 + p) * q2 : -pm * pm, p * q1 * lp, 0.0, (2.0 * s + p * Q) * lp * lp, 0.0, 0.0}};
 }
 
 // Moments over the union of `s` and a disjoint set of probability p = 1 - Q with moments `t` computed
@@ -465,7 +540,7 @@ inline ScoreMoments single_count(const ObsDerivs& d, const ObsDerivs& y) noexcep
 }
 
 // Truncated and normalized LKD: score U(y) - E[U] and Hessian H(y) - E[H] - Cov(U) on the support of the value, which
-// leaves out a tied count. t_used is -1 without truncation and kMaxCount for an end beyond the int range.
+// leaves out a tied count. `valid` refers to the derivatives asked for; ll_trunc is the value whenever it is in range. t_used is -1 without truncation and kMaxCount for an end beyond the int range.
 inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
                                  int order, int t_cap = -1) noexcept {
   TruncEval out{};
@@ -490,13 +565,16 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   const double dy = static_cast<double>(y);
   if (dy > law.xm) return out;
 
-  // For a sum over the support log(a) is left out of the derivatives at y, as for the other counts
+  // For a sum over the support log(mu / sqrt(phi)) is left out of the derivatives at y, as for the other counts
   const bool pass = !blocks && law.xm < kInf;
   const ObsDerivs d_y = (order >= 1) ? derivs_orth(y, law.k, order, !pass) : ObsDerivs{};
-  if (order >= 1 && !d_y.valid) { // y is in the support: a value out of the range of doubles
-    out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
-    return out;
-  }
+  // Derivatives out of the range of doubles: the value alone is returned, with valid = FALSE
+  const auto value_only = [&]() noexcept {
+    TruncEval v = eval_trunc_orth(y, mu, phi, beta, 0, t_cap);
+    v.valid = false;
+    return v;
+  };
+  if (order >= 1 && !d_y.valid) return value_only();
   const double ll_y = (order >= 1) ? d_y.ll : law.k.logpmf(dy);
   out.t_used = (law.xm < kInf) ? to_count(law.xm) : -1;
   if (!pass) {
@@ -515,7 +593,7 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   const double w = std::sqrt((1.0 - beta) / phi), a = mu * w, b = 1.0 - beta - w;
   double lp_max = -std::numeric_limits<double>::infinity(), rest = 0.0;
   int x_max = -1;
-  // Moments of the score over the counts 1, 2, ... with log(a) left out, and their mass relative to exp(lp1)
+  // Moments of the score over the counts 1, 2, ... without log(mu / sqrt(phi)), and their mass relative to exp(lp1)
   ScoreMoments s1{};
   double lp1 = lp_max, m1 = 0.0;
   ScoreMoments s0{}; // count 0
@@ -523,13 +601,15 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
 
   const int x0 = first_count(out.t_used, mu, b, beta);
   for (int x = x0; x <= out.t_used; ++x) {
-    // The last count has the vanishing factor E, left out here and joined below unless it is the observed one
-    const bool split = order >= 1 && x != y && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm;
+    // The vanishing factor E of the last count is left out here and joined below unless it is the observed one
+    const bool end = order >= 1 && x != y && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm;
     VanishingFactor E{};
-    const ObsDerivs d = (order >= 1 && x == y) ? d_y : derivs_orth(x, law.k, order, false, split ? &E : nullptr);
+    const ObsDerivs d = (order >= 1 && x == y) ? d_y : derivs_orth(x, law.k, order, false, end ? &E : nullptr);
+    const bool split = E.f > 0.0;
     // Every count of the support has positive probability, so only the loss of the range of doubles or an
     // interrupt ends the pass
     if (!d.valid) {
+      if (order >= 1) return value_only();
       out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
       return out;
     }
@@ -586,14 +666,7 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
       const double lE = (law.k.b < 0.0) ? std::log(law.k.K * law.k.near(DD{static_cast<double>(x), 0.0}, 1)) : 0.0;
       if (tail_negligible(x, d.ll, ll_prev, lp1 + std::min(lE, 0.0), a, b, beta)) break;
     }
-    // A score term needs up to x - 1 factors, or half as many pairs
-    unsigned work = 1u;
-    if (!(law.k.b < 0.0)) {
-      work += detail::linear_prod_steps(a + b * x, beta, x);
-    } else if (!centered_closed(a + b * x + beta * ((beta < 0.0) ? x - 1.0 : 1.0), std::abs(beta), x - 2)) {
-      work += static_cast<unsigned>(x) / 2u;
-    }
-    if (x == kMaxCount || x - x0 >= kMaxTerms || detail::interrupted(work)) {
+    if (x == kMaxCount || x - x0 >= kMaxTerms || detail::interrupted(1u)) {
       out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
       return out;
     }
@@ -611,13 +684,13 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   out.var_t = var;
   out.ll_trunc = law.normalized(dy, ll_y);
   if (order <= 0) return out;
-  // Counts y >= 1 have the common factor a, which vanishes with mu; P(0) is absent when x0 > 0
+  // Counts y >= 1 have the common factor mu / sqrt(phi), which vanishes with mu; P(0) is absent when x0 > 0
   const double z = 1.0 + rest, lq = (x0 == 0) ? law.k.lp0 - lp_max : -kInf, Q = std::exp(lq) / z;
   const double la = law.k.la + std::log(law.k.K), lmu = std::log(mu); // log(a); the kernel holds a / K
   const double p = std::exp(lp1 - lp_max) * m1 / z, pm = w * std::exp(lp1 - la - lp_max) * m1 / z;
   // Q / mu^2 can be in range where Q underflows
   const double q1 = std::exp(lq - lmu) / z, q2 = std::exp(lq - 2.0 * lmu) / z;
-  join_factor(s0, s1, first_factor_terms(phi, 1.0 - beta, pm, q1, q2, p, Q, y >= 1), p, Q);
+  join_factor(s0, s1, first_factor_terms(phi, pm, q1, q2, p, Q, y >= 1), p, Q);
   out.g_mu = -s0.d[0]; out.g_phi = -s0.d[1]; out.g_beta = -s0.d[2];
   if (order >= 2) {
     out.h_mumu = -s0.c[0]; out.h_muphi = -s0.c[1]; out.h_mubeta = -s0.c[2];
@@ -625,6 +698,7 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   }
   // P(y) is unchanged by beta -> -beta / (1 - beta), whose derivative at 0 is -1, so odd derivatives in beta vanish
   if (beta == 0.0) out.g_beta = out.h_mubeta = out.h_phibeta = 0.0;
+  out.valid = finite_derivs(out, order);
   return out;
 }
 

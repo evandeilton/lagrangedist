@@ -14,6 +14,9 @@
   `lkd::xmax_support_orth(mu, phi, beta)` gives the end of the support without a
   tolerance, or `lkd::kMaxCount` when it is at or above that value.
 * Derivatives of the truncated form stay accurate next to a change of the support.
+* Derivatives of the LKD log mass function in `beta` keep their relative accuracy at
+  large means and as `beta` approaches 0, at a cost that does not grow with the count.
+  A result with a derivative outside the range of doubles is reported as not valid.
 * `dqbd2()` and `dqpd2()` keep their relative accuracy for every `prob`, and
   while `size * s`, `size * r` and their sum are below the largest double.
 * `dqbd2()`, `dqpd2()` and the QPD-II derivatives of the C++ interface keep their
