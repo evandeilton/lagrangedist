@@ -168,7 +168,9 @@
 #' *Quantiles.* `qlkd` returns the smallest integer \eqn{y}{y} with
 #' \eqn{F(y) \ge p}{F(y) >= p}, up to a relative tolerance of 64 unit roundoffs
 #' (32 machine epsilons), where \eqn{F}{F} is evaluated by `plkd` with the same
-#' `lower.tail` and `log.p`. It is monotone in `p` and inverts `plkd` at every
+#' `lower.tail` and `log.p`. Above \eqn{2^{53}}{2^53}, where not every integer is a
+#' double, it is the smallest integer representable as a double with that
+#' property. It is monotone in `p` and inverts `plkd` at every
 #' `q` where the computed probability differs from that at `q - 1` and is not
 #' 0 or 1. As in base R, `plkd` uses `floor(q + 1e-7)`, so that a value just below an
 #' integer, such as `2.9999999999`, is treated as that integer.
@@ -277,8 +279,9 @@
 #' distribution. *SIAM Journal on Applied Mathematics*, 21(4), 501-513.
 #' \doi{10.1137/0121056}
 #'
-#' @seealso [dzilkd()] for the zero-inflated form; [dpois()] and [dnbinom()]
-#'   for special cases.
+#' @seealso [dzilkd()] for the zero-inflated form; [lkd_is_truncated()] and
+#'   [lkd_support_end()] for the truncated regime; [dpois()] and [dnbinom()] for
+#'   special cases.
 #' @family discrete distribution families
 #'
 #' @examples
@@ -450,6 +453,72 @@ NULL
 #' @name zilkd
 NULL
 
+#' Truncated Regime and Support of the Lagrangian Katz Distribution
+#'
+#' `lkd_is_truncated` tells whether a dispersion index is below the minimum of
+#' the distribution on all non-negative integers, and `lkd_support_end` gives
+#' the largest count with positive probability.
+#'
+#' @details
+#' The mass function of [dlkd()] is positive for every count when
+#' \deqn{\phi \ge \phi_{\min}(\beta) =
+#'   \max\{1 - \beta,\; 1/(1 - \beta)\}.}{phi >= phi_min(beta) = max(1 - beta, 1/(1 - beta)).}
+#' For \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)}, the truncated regime,
+#' its factors are all positive only for \eqn{y = 0, \ldots, x_{\max}}{y = 0, ..., xmax}.
+#' `lkd_is_truncated` returns `TRUE` in this case and `lkd_support_end` returns
+#' \eqn{x_{\max}}{xmax}; see the sections *Truncated form* and *Numerical
+#' evaluation* of [dlkd()].
+#'
+#' Both functions use the exact sign of the quantities that decide the regime
+#' and the support, on the supplied values and without a tolerance. They are the
+#' tests used by `dlkd`, `plkd`, `qlkd` and `rlkd` with `truncate = TRUE`.
+#' Hence a value of `phi` computed as `1 / (1 - beta)` can be in the truncated
+#' regime because of its rounding, with a very distant support end. At equality,
+#' as for the binomial distribution, the first count with a zero factor is
+#' outside the support.
+#'
+#' @param phi Numeric vector of positive dispersion indices; `Inf` is allowed.
+#' @param beta Numeric vector of shape parameters, `beta < 1`.
+#' @param mu Numeric vector of non-negative mean parameters.
+#'
+#' @return
+#' `lkd_is_truncated` returns a logical vector and `lkd_support_end` a numeric
+#' vector. The length is that of the longest argument, to which the others are
+#' recycled, or zero if any argument has length zero. The support end is `Inf`
+#' when the distribution is not truncated and 0 for the point mass at zero
+#' (`mu = 0` or `phi = Inf`). It does not depend on a truncation point `t.cap`.
+#' Above \eqn{2^{53}}{2^53} it is rounded up to a double.
+#'
+#' An `NA` or `NaN` argument gives `NA`. Invalid parameters (`mu < 0`,
+#' `mu = Inf`, `phi <= 0`, `beta >= 1` or `beta = -Inf`) give a warning and `NA`
+#' in `lkd_is_truncated` or `NaN` in `lkd_support_end`, which also returns `NaN`
+#' with a warning when the exact test leaves the range of double precision.
+#'
+#' @references
+#' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
+#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#'
+#' @seealso [dlkd()] for the distribution.
+#' @family discrete distribution families
+#'
+#' @examples
+#' # phi_min(0) = 1 and phi_min(0.5) = phi_min(-1) = 2
+#' lkd_is_truncated(phi = c(0.8, 1, 1.5, 2), beta = c(0, 0, 0.5, -1))
+#'
+#' # The support end increases with mu and with phi
+#' lkd_support_end(mu = c(1, 3, 10), phi = 0.6)
+#' lkd_support_end(mu = 3, phi = c(0.3, 0.6, 0.9, 1))
+#'
+#' # It is the last count with positive probability
+#' m <- lkd_support_end(mu = 3, phi = 0.6)
+#' dlkd(m + 0:1, mu = 3, phi = 0.6, truncate = TRUE)
+#'
+#' # Binomial distribution with size 10
+#' lkd_support_end(mu = 3, phi = 0.7, beta = 0.3)
+#'
+#' @name lkd_support
+NULL
+
 # phi from b, elementwise; pairs outside b + beta < 1, beta < 1 map to -1, an invalid dispersion
 # for which the compiled code returns NaN with a warning
 .phi_from_b <- function(b, beta) {
@@ -583,6 +652,28 @@ rlkd <- function(n, mu, phi = 1, beta = 0, b = NULL,
   rlkd_cpp(n, rc$mu, rc$phi, rc$beta,
            method_code = mcode, truncate = isTRUE(truncate),
            t_cap = tc, n_threads = as.integer(n.threads))
+}
+
+#' @rdname lkd_support
+#' @export
+lkd_is_truncated <- function(phi, beta = 0) {
+  phi <- as.double(phi)
+  beta <- as.double(beta)
+  if (min(length(phi), length(beta)) == 0L) return(logical(0))
+  m <- max(length(phi), length(beta))
+  lkd_is_truncated_cpp(rep_len(phi, m), rep_len(beta, m))
+}
+
+#' @rdname lkd_support
+#' @export
+lkd_support_end <- function(mu, phi = 1, beta = 0) {
+  mu <- as.double(mu)
+  phi <- as.double(phi)
+  beta <- as.double(beta)
+  lens <- c(length(mu), length(phi), length(beta))
+  if (min(lens) == 0L) return(numeric(0))
+  m <- max(lens)
+  lkd_support_end_cpp(rep_len(mu, m), rep_len(phi, m), rep_len(beta, m))
 }
 
 #' @rdname zilkd

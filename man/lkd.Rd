@@ -296,7 +296,9 @@ probabilities relative to it, and is accurate also when it is close to 0.
 \emph{Quantiles.} \code{qlkd} returns the smallest integer \eqn{y}{y} with
 \eqn{F(y) \ge p}{F(y) >= p}, up to a relative tolerance of 64 unit roundoffs
 (32 machine epsilons), where \eqn{F}{F} is evaluated by \code{plkd} with the same
-\code{lower.tail} and \code{log.p}. It is monotone in \code{p} and inverts \code{plkd} at every
+\code{lower.tail} and \code{log.p}. Above \eqn{2^{53}}{2^53}, where not every integer is a
+double, it is the smallest integer representable as a double with that
+property. It is monotone in \code{p} and inverts \code{plkd} at every
 \code{q} where the computed probability differs from that at \code{q - 1} and is not
 0 or 1. As in base R, \code{plkd} uses \code{floor(q + 1e-7)}, so that a value just below an
 integer, such as \code{2.9999999999}, is treated as that integer.
@@ -430,10 +432,12 @@ distribution. \emph{SIAM Journal on Applied Mathematics}, 21(4), 501-513.
 \doi{10.1137/0121056}
 }
 \seealso{
-\code{\link[=dzilkd]{dzilkd()}} for the zero-inflated form; \code{\link[=dpois]{dpois()}} and \code{\link[=dnbinom]{dnbinom()}}
-for special cases.
+\code{\link[=dzilkd]{dzilkd()}} for the zero-inflated form; \code{\link[=lkd_is_truncated]{lkd_is_truncated()}} and
+\code{\link[=lkd_support_end]{lkd_support_end()}} for the truncated regime; \code{\link[=dpois]{dpois()}} and \code{\link[=dnbinom]{dnbinom()}} for
+special cases.
 
 Other discrete distribution families:
+\code{\link{lkd_support}},
 \code{\link{qbd2}},
 \code{\link{qpd2}},
 \code{\link{zilkd}}

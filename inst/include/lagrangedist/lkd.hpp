@@ -247,9 +247,81 @@ inline int first_count(int last, double mu, double b, double beta,
   return 0;
 }
 
+// Factor f of the mass function that vanishes at an edge of the parameter region, with its gradient and
+// its Hessian (mumu, muphi, mubeta, phiphi, phibeta, betabeta): the smallest factor E of the last count,
+// or a = mu w, which is common to all counts y >= 1
+struct VanishingFactor {
+  double f, g[3], h[6];
+};
+
+// Derivatives of f = r w + const with df/dbeta given, r = mu - y
+inline VanishingFactor linear_factor(double f, double r, double w, double f_beta, double phi, double omb) noexcept {
+  return {f, {w, -r * w / (2.0 * phi), f_beta},
+          {0.0, -w / (2.0 * phi), -w / (2.0 * omb), r * (3.0 * w / (4.0 * phi * phi)),
+           r * (w / (4.0 * phi * omb)), -r * (w / (4.0 * omb * omb))}};
+}
+
+// TRUE when centered_sums uses the closed form for the factors E + h i, i = 0, ..., n. It loses about
+// (E / (h n))^3 units of rounding: it is used up to a ratio of 1, and up to 10, the limit of
+// eval_linear_prod, where the sum over pairs is long. The limits only affect cost and digits.
+inline bool centered_closed(double E, double h, int n) noexcept {
+  return h == 0.0 || (n >= 32 && E < h * (n + 1.0) * (n < 1000 ? 1.0 : 10.0));
+}
+
+// Sums over the factors f_j = A + beta j, j = 1, ..., y - 1, of (j - y/2)^s / f_j^r for b < 0 and y >= 2,
+// stored as s_rs. E > 0 is the smallest factor; the others are E + |beta| i, i = 1, ..., n = y - 2. With
+// `without_E` the term of E is left out.
+inline LinearProdEval centered_sums(double E, double beta, int y, int order, bool without_E) noexcept {
+  const double h = std::abs(beta), sg = (beta < 0.0) ? -1.0 : 1.0, m = 0.5 * (static_cast<double>(y) - 2.0);
+  LinearProdEval s{true, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  const double i1 = without_E ? 0.0 : 1.0 / E;
+  const int n = y - 2;
+  if (h == 0.0) {
+    const double v = 1.0 / E, k = without_E ? 2.0 * m : 2.0 * m + 1.0;
+    s.s10 = k * v;
+    s.s20 = s.s10 * v;
+    s.s22 = m * (2.0 * m + 1.0) * (m + 1.0) / 3.0 * v * v;
+    if (without_E) { s.s11 = m * v; s.s21 = s.s11 * v; s.s22 -= m * m * v * v; }
+    return s;
+  }
+  if (centered_closed(E, h, n)) {
+    const LinearProdEval t = eval_linear_prod(E, h, n + 1, order);
+    s.valid = t.valid;
+    s.s10 = i1 + t.s10;
+    s.s11 = sg * ((t.s11 - m * t.s10) - m * i1);
+    s.s20 = i1 * i1 + t.s20;
+    s.s21 = sg * ((t.s21 - m * t.s20) - m * i1 * i1);
+    s.s22 = m * (m * t.s20 - 2.0 * t.s21) + t.s22 + m * i1 * (m * i1);
+    return s;
+  }
+  // The factors i and n - i have opposite weights -d and d, d = n/2 - i, so each pair is a difference with
+  // a known sign: the sums vanish with beta although their terms are of order 1/E
+  for (int i = 0; 2 * i <= n; ++i) {
+    const double d = m - i, v1 = (i == 0) ? i1 : 1.0 / (E + h * i), v2 = 1.0 / (E + h * (n - i));
+    if (2 * i == n) {
+      s.s10 += v1;
+      s.s20 += v1 * v1;
+    } else if (i == 0 && without_E) {
+      s.s10 += v2; s.s11 += d * v2;
+      s.s20 += v2 * v2; s.s21 += d * v2 * v2; s.s22 += d * v2 * (d * v2);
+    } else {
+      const double u = 2.0 * d * v1 * (d * h * v2);
+      s.s10 += v1 + v2; s.s11 -= u;
+      s.s20 += v1 * v1 + v2 * v2; s.s21 -= u * (v1 + v2); s.s22 += d * v1 * (d * v1) + d * v2 * (d * v2);
+    }
+    if ((i & 0xFFFFF) == 0xFFFFF && detail::interrupted(65536u)) { s.valid = false; return s; }
+  }
+  s.s11 *= sg;
+  s.s21 *= sg;
+  return s;
+}
+
 // Observation-level log-PMF + exact 1st & 2nd derivatives in orthogonal (mu, phi, beta) (Theorem 6), with
-// the kernel of these parameters
-inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order) noexcept {
+// the kernel of these parameters. With log_a = FALSE the derivatives are those of log P(y) - log(a) for
+// y >= 1. With `last`, for b < 0 and y >= 2, log(E) is also left out, E the smallest factor, and `last`
+// receives E and its derivatives.
+inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a = true,
+                             VanishingFactor* last = nullptr) noexcept {
   const double mu = kernel.mu, phi = kernel.phi, beta = kernel.bi;
   ObsDerivs out{};
   out.valid = false;
@@ -260,53 +332,73 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order) noexcept {
   const double a = mu * w;
   const double b = omb - w;
   const double dy = static_cast<double>(y);
-  const double A = a + b * dy;
+  double A = a + b * dy;
   const double psib = psi(beta);
-  const double ind1 = (y >= 1) ? 1.0 : 0.0;
+  const double ind1 = (y >= 1 && log_a) ? 1.0 : 0.0;
 
   out.ll = kernel.logpmf(dy);
+  if (std::isnan(out.ll)) return out;
   if (out.ll == -std::numeric_limits<double>::infinity() && y >= 2) return out;
   if (order <= 0) {
     out.valid = true;
     return out;
   }
 
-  LinearProdEval ev{true, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-  if (y >= 2) {
-    ev = eval_linear_prod(A, beta, y, order);
-    if (!ev.valid) return out;
-  }
-  out.valid = true;
-
-  // Partial derivatives of (a, b, A) wrt (mu, phi, beta):
+  // Partial derivatives of w and A wrt (mu, phi, beta):
   //   a = mu * w,  b = (1 - beta) - w,  A = (mu - y)*w + (1 - beta)*y
   //   dw/dphi  = -w / (2*phi)
   //   dw/dbeta = -w / (2*(1 - beta))
+  //   d2w/dphi2 = 3*w / (4*phi^2),  d2w/dphi dbeta = w / (4*phi*(1 - beta)),  d2w/dbeta2 = -w / (4*(1 - beta)^2)
   const double dw_dphi = -w / (2.0 * phi);
   const double dw_dbeta = -w / (2.0 * omb);
   const double mmy = mu - dy;
-
   const double dA_dmu = w;
   const double dA_dphi = mmy * dw_dphi;
-  const double dA_dbeta = mmy * dw_dbeta - dy;
+  double dA_dbeta = mmy * dw_dbeta - dy;
+  const double d2A_dphi2 = mmy * (3.0 * w / (4.0 * phi * phi));
+  const double d2A_dphibeta = mmy * (w / (4.0 * phi * omb));
+  const double d2A_dbeta2 = mmy * (-w / (4.0 * omb * omb));
+
+  // Sums over the factors f_j = A + beta j: s10 of 1/f, s20 of 1/f^2, g1 of f'/f, g3 of f'^2/f^2 and
+  // g2 of f'/f^2 + 1/{2 (1 - beta) f}, f' = df/dbeta
+  double s10 = 0.0, s20 = 0.0, g1 = 0.0, g2 = 0.0, g3 = 0.0;
+  if (y >= 2 && kernel.b < 0.0) {
+    // The kernel holds A + beta for beta >= 0 and {A + (y - 1) beta} / (1 - beta) for beta < 0, with full
+    // relative accuracy and the sign of the support test
+    const double j0 = (beta < 0.0) ? dy - 1.0 : 1.0, E = kernel.K * kernel.near(DD{dy, 0.0}, 1);
+    if (!(E > 0.0)) return out;
+    A = E - j0 * beta;
+    // f' = (j - y/2) - q, q = A / {2 (1 - beta)}, from A = (1 - beta) y - (y - mu) w
+    const double q = A / (2.0 * omb);
+    dA_dbeta = -0.5 * dy - q;
+    const LinearProdEval ev = centered_sums(E, beta, y, order, last != nullptr);
+    if (!ev.valid) return out;
+    s10 = ev.s10;
+    s20 = ev.s20;
+    g1 = ev.s11 - q * ev.s10;
+    g2 = ((2.0 - beta) * ev.s21 + 0.5 * beta * dy * ev.s20) / (2.0 * omb);
+    g3 = ev.s22 - 2.0 * q * ev.s21 + q * q * ev.s20;
+    if (last) *last = linear_factor(E, mmy, w, (j0 - 0.5 * dy) - q, phi, omb);
+  } else if (y >= 2) {
+    const LinearProdEval ev = eval_linear_prod(A, beta, y, order);
+    if (!ev.valid) return out;
+    s10 = ev.s10;
+    s20 = ev.s20;
+    g1 = dA_dbeta * ev.s10 + ev.s11;
+    g2 = (dA_dbeta * ev.s20 + ev.s21) + ev.s10 / (2.0 * omb);
+    g3 = dA_dbeta * dA_dbeta * ev.s20 + 2.0 * dA_dbeta * ev.s21 + ev.s22;
+  }
+  out.valid = true;
 
   const double dpsib = dpsi(beta);
-  const double C1 = psib + ev.s10;
+  const double C1 = psib + s10;
 
   // 1st derivatives wrt (mu, phi, beta)
   out.g_mu = ind1 / mu + dA_dmu * C1;
   out.g_phi = ind1 * (dw_dphi / w) + dA_dphi * C1; // dw_dphi / w = -1/(2*phi)
-  out.g_beta = ind1 * (dw_dbeta / w) + dA_dbeta * C1 + A * dpsib + ev.s11;
+  out.g_beta = ind1 * (dw_dbeta / w) + dA_dbeta * psib + A * dpsib + g1;
 
   if (order <= 1) return out;
-
-  // 2nd derivatives of w and A:
-  //   d2w/dphi2     =  3*w / (4*phi^2)
-  //   d2w/dphi dbeta =  w / (4*phi*(1-beta))
-  //   d2w/dbeta2    = -w / (4*(1-beta)^2)
-  const double d2w_dphi2 = 3.0 * w / (4.0 * phi * phi);
-  const double d2w_dphibeta = w / (4.0 * phi * omb);
-  const double d2w_dbeta2 = -w / (4.0 * omb * omb);
 
   const double d2psib = d2psi(beta);
 
@@ -314,20 +406,13 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order) noexcept {
   // Note: d(log w)/dphi = -1/(2*phi), d2(log w)/dphi2 = 1/(2*phi^2)
   //       d(log w)/dbeta = -1/(2*(1-beta)), d2(log w)/dbeta2 = -1/(2*(1-beta)^2)
   //       d2(log w)/(dphi dbeta) = 0!
-  out.h_mumu = -ind1 / (mu * mu) - dA_dmu * dA_dmu * ev.s20;
-
-  out.h_muphi = dw_dphi * C1 - dA_dmu * dA_dphi * ev.s20;
-
-  out.h_mubeta = dw_dbeta * C1 + dA_dmu * dpsib - dA_dmu * (dA_dbeta * ev.s20 + ev.s21);
-
-  out.h_phiphi = ind1 / (2.0 * phi * phi) + (mmy * d2w_dphi2) * C1 - dA_dphi * dA_dphi * ev.s20;
-
-  out.h_phibeta = (mmy * d2w_dphibeta) * C1 + dA_dphi * dpsib
-                - dA_dphi * (dA_dbeta * ev.s20 + ev.s21);
-
-  out.h_betabeta = -ind1 / (2.0 * omb * omb) + (mmy * d2w_dbeta2) * C1
-                 + 2.0 * dA_dbeta * dpsib + A * d2psib
-                 - (dA_dbeta * dA_dbeta * ev.s20 + 2.0 * dA_dbeta * ev.s21 + ev.s22);
+  // Since d2A/(dx dbeta) = -(dA/dx) / {2 (1 - beta)} for x = mu, phi, g2 holds both terms of the sums
+  out.h_mumu = -(ind1 / mu) / mu - dA_dmu * dA_dmu * s20; // mu * mu can underflow
+  out.h_muphi = dw_dphi * C1 - dA_dmu * dA_dphi * s20;
+  out.h_mubeta = dw_dbeta * psib + dA_dmu * dpsib - dA_dmu * g2;
+  out.h_phiphi = ind1 / (2.0 * phi * phi) + d2A_dphi2 * C1 - dA_dphi * dA_dphi * s20;
+  out.h_phibeta = d2A_dphibeta * psib + dA_dphi * dpsib - dA_dphi * g2;
+  out.h_betabeta = -ind1 / (2.0 * omb * omb) + d2A_dbeta2 * C1 + 2.0 * dA_dbeta * dpsib + A * d2psib - g3;
 
   return out;
 }
@@ -342,10 +427,38 @@ inline ObsDerivs derivs_orth(int y, double mu, double phi, double beta, int orde
   return derivs_orth(y, Kernel(mu, phi, beta, static_cast<double>(y)), order);
 }
 
+// Mean score u and c = E[H] + Cov(U) over a set of counts, U and H the score and Hessian of log P
+struct ScoreMoments {
+  double u[3], c[6];
+};
+
+// Moments over the union of a set `s` and a disjoint set of probability p = kappa f, whose terms share the
+// factor f > 0; `t` has the moments of that set with log(f) left out, and Q = 1 - p. With r = t.u - s.u and
+// g, h the gradient and Hessian of f, the mean score is Q s.u + p t.u + kappa g and
+//   c = Q s.c + kappa (h + Q (g r' + r g')) - kappa^2 g g' + p (t.c + Q r r').
+// E[H] and Cov(U) contain -kappa g g'/f and kappa g g'/f, unbounded as f -> 0, which cancel exactly.
+inline void join_factor(ScoreMoments& s, const ScoreMoments& t, const VanishingFactor& f,
+                        double kappa, double p, double Q) noexcept {
+  double r[3];
+  for (int i = 0; i < 3; ++i) r[i] = t.u[i] - s.u[i];
+  for (int i = 0, k = 0; i < 3; ++i) {
+    for (int j = i; j < 3; ++j, ++k) {
+      s.c[k] = Q * s.c[k] + kappa * (f.h[k] + Q * (f.g[i] * r[j] + r[i] * f.g[j]))
+        - (kappa * f.g[i]) * (kappa * f.g[j]) + p * (t.c[k] + Q * r[i] * r[j]);
+    }
+  }
+  for (int i = 0; i < 3; ++i) s.u[i] = Q * s.u[i] + p * t.u[i] + kappa * f.g[i];
+}
+
+inline ScoreMoments single_count(const ObsDerivs& d) noexcept {
+  return {{d.g_mu, d.g_phi, d.g_beta}, {d.h_mumu, d.h_muphi, d.h_mubeta, d.h_phiphi, d.h_phibeta, d.h_betabeta}};
+}
+
 // Truncated and normalized LKD. The log-probability, normalizer, mean and variance come from Law; the
 // score and Hessian subtract the moments of the score over the support:
-// score = U(y) - E[U], Hessian = H(y) - E[H] - Cov(U). t_used is -1 without truncation and kMaxCount
-// when the support ends beyond the int range.
+// score = U(y) - E[U], Hessian = H(y) - E[H] - Cov(U), over the support of the value. At a tie of the
+// support test they are those of the law without the tied count. t_used is -1 without truncation and
+// kMaxCount when the support ends beyond the int range.
 inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
                                  int order, int t_cap = -1) noexcept {
   TruncEval out{};
@@ -371,7 +484,10 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   if (dy > law.xm) return out;
 
   const ObsDerivs d_y = (order >= 1) ? derivs_orth(y, law.k, order) : ObsDerivs{};
-  if (order >= 1 && !d_y.valid) return out;
+  if (order >= 1 && !d_y.valid) { // y is in the support: a value out of the range of doubles
+    out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
+    return out;
+  }
   const double ll_y = (order >= 1) ? d_y.ll : law.k.logpmf(dy);
   out.t_used = (law.xm < kInf) ? to_count(law.xm) : -1;
   if (blocks || law.xm == kInf) {
@@ -391,17 +507,23 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   const double w = std::sqrt((1.0 - beta) / phi), a = mu * w, b = 1.0 - beta - w;
   double lp_max = -std::numeric_limits<double>::infinity(), rest = 0.0;
   int x_max = -1;
-  double eg[3] = {0.0, 0.0, 0.0};
-  double eH[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0}; // (mumu, muphi, mubeta, phiphi, phibeta, betabeta)
-  double cg[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  // Moments of the score over the counts 1, 2, ... with log(a) left out, and their mass relative to exp(lp1)
+  ScoreMoments s1{};
+  double lp1 = lp_max, m1 = 0.0;
+  ScoreMoments s0{}; // count 0
   double ll_prev = lp_max, mean = 0.0, var = 0.0;
 
   const int x0 = first_count(out.t_used, mu, b, beta);
   for (int x = x0; x <= out.t_used; ++x) {
-    const ObsDerivs d = derivs_orth(x, law.k, order);
+    // The last count has the vanishing factor E, left out here and joined below
+    const bool is_last = order >= 1 && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm;
+    VanishingFactor E{};
+    const ObsDerivs d = derivs_orth(x, law.k, order, false, is_last ? &E : nullptr);
+    // Every count of the support has positive probability, so only the loss of the range of doubles or an
+    // interrupt ends the pass
     if (!d.valid) {
-      if (x == x0) return out;
-      break;
+      out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
+      return out;
     }
     double q; // relative to the largest term, then to the sum
     if (d.ll > lp_max) {
@@ -422,30 +544,47 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
       ll_prev = d.ll;
       continue;
     }
-    const double d0 = d.g_mu - eg[0];
-    const double d1 = d.g_phi - eg[1];
-    const double d2 = d.g_beta - eg[2];
-    eg[0] += q * d0;
-    eg[1] += q * d1;
-    eg[2] += q * d2;
-    if (order >= 2) {
-      eH[0] += q * (d.h_mumu - eH[0]);
-      eH[1] += q * (d.h_muphi - eH[1]);
-      eH[2] += q * (d.h_mubeta - eH[2]);
-      eH[3] += q * (d.h_phiphi - eH[3]);
-      eH[4] += q * (d.h_phibeta - eH[4]);
-      eH[5] += q * (d.h_betabeta - eH[5]);
-
-      cg[0] = (1.0 - q) * (cg[0] + q * d0 * d0);
-      cg[1] = (1.0 - q) * (cg[1] + q * d0 * d1);
-      cg[2] = (1.0 - q) * (cg[2] + q * d0 * d2);
-      cg[3] = (1.0 - q) * (cg[3] + q * d1 * d1);
-      cg[4] = (1.0 - q) * (cg[4] + q * d1 * d2);
-      cg[5] = (1.0 - q) * (cg[5] + q * d2 * d2);
+    const ScoreMoments sx = single_count(d);
+    if (x == 0) {
+      s0 = sx;
+    } else {
+      if (d.ll > lp1) {
+        m1 *= std::exp(lp1 - d.ll);
+        lp1 = d.ll;
+      }
+      const double r = std::exp(d.ll - lp1);
+      if (is_last) {
+        // exp(log P - log E) stays in range where P underflows
+        const double total = m1 + r;
+        join_factor(s1, sx, E, std::exp(d.ll - std::log(E.f) - lp1) / total, r / total, m1 / total);
+        m1 = total;
+      } else {
+        // Updates of the mean Hessian plus covariance: c = (1 - p) (c + p dv dv') + p H
+        m1 += r;
+        const double p = r / m1;
+        double dv[3];
+        for (int i = 0; i < 3; ++i) dv[i] = sx.u[i] - s1.u[i];
+        for (int i = 0, k = 0; i < 3; ++i) {
+          for (int j = i; j < 3; ++j, ++k) {
+            s1.c[k] = (1.0 - p) * (s1.c[k] + p * dv[i] * dv[j]) + p * sx.c[k];
+          }
+          s1.u[i] += p * dv[i];
+        }
+      }
     }
-    if (tail_negligible(x, d.ll, ll_prev, lp_max, a, b, beta)) break;
-    // A score term needs up to x - 1 factors
-    const unsigned work = 1u + detail::linear_prod_steps(a + b * x, beta, x);
+    // Score terms are of order 1/a for x >= 1 and 1/E, E the smallest factor of the count, so P(x) is
+    // compared with E times the largest term of the counts x >= 1, which contains a
+    if (x >= 2 && d.ll - lp1 <= -kLogNegl) {
+      const double lE = (law.k.b < 0.0) ? std::log(law.k.K * law.k.near(DD{static_cast<double>(x), 0.0}, 1)) : 0.0;
+      if (tail_negligible(x, d.ll, ll_prev, lp1 + std::min(0.0, lE), a, b, beta)) break;
+    }
+    // A score term needs up to x - 1 factors, or half as many pairs
+    unsigned work = 1u;
+    if (!(law.k.b < 0.0)) {
+      work += detail::linear_prod_steps(a + b * x, beta, x);
+    } else if (!centered_closed(a + b * x + beta * ((beta < 0.0) ? x - 1.0 : 1.0), std::abs(beta), x - 2)) {
+      work += static_cast<unsigned>(x) / 2u;
+    }
     if (x == kMaxCount || x - x0 >= kMaxTerms || detail::interrupted(work)) {
       out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
       return out;
@@ -463,16 +602,22 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   out.mu_t = mean;
   out.var_t = var;
   out.ll_trunc = law.normalized(dy, ll_y);
-  out.g_mu = d_y.g_mu - eg[0];
-  out.g_phi = d_y.g_phi - eg[1];
-  out.g_beta = d_y.g_beta - eg[2];
+  if (order <= 0) return out;
+  // Counts y >= 1 have the common factor a, which vanishes with mu; P(0) is absent when x0 > 0
+  const double z = 1.0 + rest, Q = (x0 == 0) ? std::exp(law.k.lp0 - lp_max) / z : 0.0;
+  const double la = law.k.la + std::log(law.k.K); // log(a); the kernel holds a / K
+  const double p = std::exp(lp1 - lp_max) * m1 / z, kappa = std::exp(lp1 - la - lp_max) * m1 / z;
+  join_factor(s0, s1, linear_factor(a, mu, w, -a / (2.0 * (1.0 - beta)), phi, 1.0 - beta), kappa, p, Q);
+  out.g_mu = d_y.g_mu - s0.u[0];
+  out.g_phi = d_y.g_phi - s0.u[1];
+  out.g_beta = d_y.g_beta - s0.u[2];
   if (order >= 2) {
-    out.h_mumu     = d_y.h_mumu     - eH[0] - cg[0];
-    out.h_muphi    = d_y.h_muphi    - eH[1] - cg[1];
-    out.h_mubeta   = d_y.h_mubeta   - eH[2] - cg[2];
-    out.h_phiphi   = d_y.h_phiphi   - eH[3] - cg[3];
-    out.h_phibeta  = d_y.h_phibeta  - eH[4] - cg[4];
-    out.h_betabeta = d_y.h_betabeta - eH[5] - cg[5];
+    out.h_mumu     = d_y.h_mumu     - s0.c[0];
+    out.h_muphi    = d_y.h_muphi    - s0.c[1];
+    out.h_mubeta   = d_y.h_mubeta   - s0.c[2];
+    out.h_phiphi   = d_y.h_phiphi   - s0.c[3];
+    out.h_phibeta  = d_y.h_phibeta  - s0.c[4];
+    out.h_betabeta = d_y.h_betabeta - s0.c[5];
   }
   return out;
 }

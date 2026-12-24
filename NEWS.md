@@ -5,6 +5,7 @@
   quasi-binomial type II (`dqbd2()`) and quasi-Polya type II (`dqpd2()`)
   distributions.
 * Truncated and normalized Lagrangian Katz form (`truncate = TRUE`).
+* `lkd_is_truncated()` and `lkd_support_end()` give the regime and the last count.
 * Mass functions, tail probabilities and quantiles keep their relative accuracy
   for large means, large dispersion and long supports; counts may exceed
   `.Machine$integer.max`.
@@ -12,3 +13,4 @@
 * Header-only C++ interface with derivatives of the log mass functions.
   `lkd::xmax_support_orth(mu, phi, beta)` gives the end of the support without a
   tolerance, or `lkd::kMaxCount` when it is at or above that value.
+* Derivatives of the truncated form stay accurate next to a change of the support.

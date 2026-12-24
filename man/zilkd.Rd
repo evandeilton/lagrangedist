@@ -198,6 +198,7 @@ Data Science}, 4(1), 117-130. \doi{10.6339/JDS.2006.04(1).257}
 
 Other discrete distribution families:
 \code{\link{lkd}},
+\code{\link{lkd_support}},
 \code{\link{qbd2}},
 \code{\link{qpd2}}
 }

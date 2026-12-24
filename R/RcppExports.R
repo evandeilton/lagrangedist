@@ -21,6 +21,14 @@ lkd_outside_domain_cpp <- function(m, a, mu, phi, beta, pi) {
     .Call(`_lagrangedist_lkd_outside_domain_cpp`, m, a, mu, phi, beta, pi)
 }
 
+lkd_is_truncated_cpp <- function(phi, beta) {
+    .Call(`_lagrangedist_lkd_is_truncated_cpp`, phi, beta)
+}
+
+lkd_support_end_cpp <- function(mu, phi, beta) {
+    .Call(`_lagrangedist_lkd_support_end_cpp`, mu, phi, beta)
+}
+
 dlkd_cpp <- function(x, mu, phi, beta, log_p = FALSE, truncate = FALSE, t_cap = -1L, n_threads = 1L) {
     .Call(`_lagrangedist_dlkd_cpp`, x, mu, phi, beta, log_p, truncate, t_cap, n_threads)
 }

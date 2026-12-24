@@ -171,6 +171,7 @@ Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
 
 Other discrete distribution families:
 \code{\link{lkd}},
+\code{\link{lkd_support}},
 \code{\link{qpd2}},
 \code{\link{zilkd}}
 }

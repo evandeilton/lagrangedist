@@ -336,6 +336,48 @@ bool lkd_outside_domain_cpp(double m, const NumericVector& a, const NumericVecto
   return false;
 }
 
+// TRUE where phi < phi_min(beta), for vectors of equal length; NA for missing and invalid values
+// [[Rcpp::export(rng = false)]]
+LogicalVector lkd_is_truncated_cpp(const NumericVector& phi, const NumericVector& beta) {
+  const R_xlen_t m = phi.size();
+  LogicalVector out(m);
+  bool invalid = false;
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(phi[i]) || ISNAN(beta[i])) {
+      out[i] = NA_LOGICAL;
+    } else if (!lkd::valid_params(1.0, phi[i], beta[i])) {
+      out[i] = NA_LOGICAL;
+      invalid = true;
+    } else {
+      out[i] = lkd::is_truncated_orth(phi[i], beta[i]);
+    }
+  }
+  if (invalid) Rf_warning("NAs produced (invalid LKD parameters)");
+  return out;
+}
+
+// Last count with positive probability, for vectors of equal length
+// [[Rcpp::export(rng = false)]]
+NumericVector lkd_support_end_cpp(const NumericVector& mu, const NumericVector& phi, const NumericVector& beta) {
+  const R_xlen_t m = mu.size();
+  NumericVector out(m);
+  bool nan_flag = false;
+  for (R_xlen_t i = 0; i < m; ++i) {
+    if (ISNAN(mu[i]) || ISNAN(phi[i]) || ISNAN(beta[i])) {
+      out[i] = NA_REAL;
+      continue;
+    }
+    bool exact = lkd::valid_params(mu[i], phi[i], beta[i]);
+    detail::DD end{R_NaN, 0.0};
+    if (exact) end = lkd::Kernel(mu[i], phi[i], beta[i]).support_end(exact);
+    // Without the exact test only a lower bound is known. The end is rounded up, as in the quantiles.
+    out[i] = !exact ? R_NaN : (end.l > 0.0) ? std::nextafter(end.h, R_PosInf) : end.h;
+    if (!exact) nan_flag = true;
+  }
+  if (nan_flag) Rf_warning("NaNs produced");
+  return out;
+}
+
 // [[Rcpp::export]]
 NumericVector dlkd_cpp(const NumericVector& x,
                        const NumericVector& mu,

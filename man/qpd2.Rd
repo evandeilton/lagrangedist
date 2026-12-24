@@ -296,6 +296,7 @@ Software}, 3(3), 253-256. \doi{10.1145/355744.355749}
 
 Other discrete distribution families:
 \code{\link{lkd}},
+\code{\link{lkd_support}},
 \code{\link{qbd2}},
 \code{\link{zilkd}}
 }

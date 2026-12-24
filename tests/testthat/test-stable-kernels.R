@@ -293,10 +293,10 @@ test_that("a support that ends above 2^53 does not matter when the mass is below
 
 test_that("the score of a long truncated support can be interrupted", {
   skip_on_cran()
-  # Every term needs a sum over all smaller counts: without interrupts this takes minutes
+  # The support has 1.8e8 counts: without interrupts this takes minutes
   t <- seconds(r <- tryCatch({
     setTimeLimit(elapsed = 0.5, transient = TRUE)
-    lagrangedist:::lkd_deriv_test_cpp(0L, 1e-3, 93, -1e8, truncate = TRUE)
+    lagrangedist:::lkd_deriv_test_cpp(0L, 1e-3, 9e6, -1e7, truncate = TRUE)
     "completed"
   }, interrupt = function(e) "stopped", error = function(e) "stopped"))
   setTimeLimit()

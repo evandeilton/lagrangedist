@@ -97,6 +97,29 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// lkd_is_truncated_cpp
+LogicalVector lkd_is_truncated_cpp(const NumericVector& phi, const NumericVector& beta);
+RcppExport SEXP _lagrangedist_lkd_is_truncated_cpp(SEXP phiSEXP, SEXP betaSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type phi(phiSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type beta(betaSEXP);
+    rcpp_result_gen = Rcpp::wrap(lkd_is_truncated_cpp(phi, beta));
+    return rcpp_result_gen;
+END_RCPP
+}
+// lkd_support_end_cpp
+NumericVector lkd_support_end_cpp(const NumericVector& mu, const NumericVector& phi, const NumericVector& beta);
+RcppExport SEXP _lagrangedist_lkd_support_end_cpp(SEXP muSEXP, SEXP phiSEXP, SEXP betaSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const NumericVector& >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type phi(phiSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type beta(betaSEXP);
+    rcpp_result_gen = Rcpp::wrap(lkd_support_end_cpp(mu, phi, beta));
+    return rcpp_result_gen;
+END_RCPP
+}
 // dlkd_cpp
 NumericVector dlkd_cpp(const NumericVector& x, const NumericVector& mu, const NumericVector& phi, const NumericVector& beta, bool log_p, bool truncate, int t_cap, int n_threads);
 RcppExport SEXP _lagrangedist_dlkd_cpp(SEXP xSEXP, SEXP muSEXP, SEXP phiSEXP, SEXP betaSEXP, SEXP log_pSEXP, SEXP truncateSEXP, SEXP t_capSEXP, SEXP n_threadsSEXP) {
@@ -301,6 +324,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lagrangedist_qqpd2_cpp", (DL_FUNC) &_lagrangedist_qqpd2_cpp, 8},
     {"_lagrangedist_rqpd2_cpp", (DL_FUNC) &_lagrangedist_rqpd2_cpp, 7},
     {"_lagrangedist_lkd_outside_domain_cpp", (DL_FUNC) &_lagrangedist_lkd_outside_domain_cpp, 6},
+    {"_lagrangedist_lkd_is_truncated_cpp", (DL_FUNC) &_lagrangedist_lkd_is_truncated_cpp, 2},
+    {"_lagrangedist_lkd_support_end_cpp", (DL_FUNC) &_lagrangedist_lkd_support_end_cpp, 3},
     {"_lagrangedist_dlkd_cpp", (DL_FUNC) &_lagrangedist_dlkd_cpp, 8},
     {"_lagrangedist_plkd_cpp", (DL_FUNC) &_lagrangedist_plkd_cpp, 9},
     {"_lagrangedist_qlkd_cpp", (DL_FUNC) &_lagrangedist_qlkd_cpp, 9},
