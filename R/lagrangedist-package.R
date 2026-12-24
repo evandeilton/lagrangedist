@@ -27,6 +27,8 @@
 #'   `lkd` \tab `logpmf_mubbeta` \tab log mass \cr
 #'   `lkd` \tab `derivs_orth` \tab derivatives \cr
 #'   `lkd` \tab `eval_trunc_orth` \tab truncated form \cr
+#'   `lkd` \tab `xmax_support_orth` \tab last count \cr
+#'   `lkd` \tab `xmax_support` \tab last count, rounded \cr
 #'   `lkd` \tab `lkd_cdf_scalar` \tab distribution \cr
 #'   `lkd` \tab `lkd_quantile_scalar` \tab quantile \cr
 #'   `lkd` \tab `rlkd_inversion` \tab sampling \cr
@@ -51,6 +53,12 @@
 #' \eqn{(p, s, r)}{(p, s, r)}. `eval_trunc_orth` also gives the normalizing
 #' constant and the moments, and the sampling functions of `lkd` take a
 #' user-supplied generator.
+#' `xmax_support_orth` and `xmax_support` take \eqn{(\mu, \phi, \beta)}{(mu, phi, beta)}
+#' and \eqn{(a, b, \beta)}{(a, b, beta)} and return an `int`: -1 for a law that is not
+#' truncated, and at most `lkd::kMaxCount`, which stands for every larger count. An
+#' end that cannot be formed in double precision is replaced by an integer lower
+#' bound of it, for which `lkd_support_end()` gives `NaN`; `xmax_support` then
+#' returns 1.
 #' The argument `order` of the derivative functions selects the value only
 #' (0), the gradient (1) or the gradient and Hessian (2).
 #'

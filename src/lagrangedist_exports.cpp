@@ -109,7 +109,7 @@ NumericVector dqpd2_cpp(const NumericVector& x,
 
   scope.finish();
   warn_nonint(x, non_int_flag);
-  if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
+  if (nan_domain_flag) Rf_warning("NaNs produced (QPD-II/QBD-II parameters invalid or beyond the range of double precision)");
   if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
@@ -135,10 +135,11 @@ NumericVector pqpd2_cpp(const NumericVector& q,
   double* pout = out.begin();
 
   int nan_domain_flag = 0;
+  int nan_flag = 0;
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_domain_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_domain_flag,nan_flag) if(n_threads > 1 && m > 256)
   #endif
   {
   qpd2::LawCache cache;
@@ -151,13 +152,16 @@ NumericVector pqpd2_cpp(const NumericVector& q,
       pout[i] = NA_REAL;
       continue;
     }
-    pout[i] = cache.get(psz[i], pp[i], ps[i], pr[i]).cdf(pq[i], lower_tail, log_p);
-    if (std::isnan(pout[i])) nan_domain_flag = 1;
+    const qpd2::Law& law = cache.get(psz[i], pp[i], ps[i], pr[i]);
+    pout[i] = law.cdf(pq[i], lower_tail, log_p);
+    if (law.kind == qpd2::LawKind::invalid) nan_domain_flag = 1;
+    else if (std::isnan(pout[i])) nan_flag = 1;
   }
   }
 
   scope.finish();
-  if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
+  if (nan_domain_flag) Rf_warning("NaNs produced (QPD-II/QBD-II parameters invalid or beyond the range of double precision)");
+  if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
 

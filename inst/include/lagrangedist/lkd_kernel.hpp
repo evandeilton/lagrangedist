@@ -94,15 +94,20 @@ struct Kernel {
     // Outside, c / phi can be subnormal, zero or infinite
     W = {(q > 1e-290 && q < 1e290) ? std::sqrt(q) : std::sqrt(c.h) / std::sqrt(phi), 0.0};
     // N = phi c - 1 or phi - c has the sign of b
+    double N;
     if (bi >= 0.0) {
       K = 1.0; C = c; be = bi; om = c.h; w = W.h;
-      const double N = excess(detail::two_prod(phi, c.h), phi * c.l, 1.0);
+      N = excess(detail::two_prod(phi, c.h), phi * c.l, 1.0);
+      // An N within 2 units of the rounding error of phi c.l, 2^-53 of it, can have the wrong sign
+      if (std::fabs(N) <= 0x1p-52 * std::fabs(phi * c.l)) N = excess_exact();
       b = (q < 1e290) ? c.h / (c.h + W.h) * (N / phi) : N * c.h / ((c.h + W.h) * phi);
     } else {
       K = c.h; C = {1.0, 0.0}; be = -bi / c.h; om = 1.0 / c.h; w = W.h / c.h;
-      const double N = excess(DD{phi, 0.0}, -c.l, c.h);
+      N = excess(DD{phi, 0.0}, -c.l, c.h);
       b = (q < 1e290) ? (N / phi) / (1.0 + W.h) / c.h : N / c.h / (phi * (1.0 + W.h));
     }
+    // An underflow must not lose the sign, which decides between the infinite and the finite support
+    if (N < 0.0 && b == 0.0) b = -std::numeric_limits<double>::denorm_min();
     if (b < 0.0 && q > 1e-290 && q < 1e290) {
       // One Newton step in double-double: W = sqrt(c / phi)
       const double wh = W.h;
@@ -129,6 +134,13 @@ struct Kernel {
     if (std::fabs(d) > 0x1p-40 * t) return d + (p.l + s);
     Expansion N;
     N.add(p.l); N.add(s); N.add(p.h); N.add(-t);
+    return N.value();
+  }
+
+  // phi c - 1 for bi >= 0, with an exact sign
+  double excess_exact() const noexcept {
+    Expansion N;
+    N.add(detail::two_prod(phi, c.l)); N.add(detail::two_prod(phi, c.h)); N.add(-1.0);
     return N.value();
   }
 
@@ -686,6 +698,8 @@ private:
     if (!(xl >= 1.0)) return kInf;
     const double be = k_.be, b = k_.b, a = k_.a;
     const Kernel::Point pl = k_.point(dl), pr = k_.point(dr);
+    // No bound without both ends: std::min and std::max can drop a NaN. A NaN of A is also one of M.
+    if (std::isnan(pl.M) || std::isnan(pr.M)) return kInf;
     const double Am = std::min(pl.A, pr.A), Mm = std::min(pl.M, pr.M);
     if (!(Mm > 0.0)) return kInf;
     const double s_xl = detail::stirling_rem(xl);
@@ -710,7 +724,8 @@ private:
           return p.y * ((std::fabs(r) < 0.5) ? std::log1p(-r) : std::log(p.M / p.y)) + z * (std::log((p.M / be) * k_.om) - 1.0);
         };
         const double s2 = (z0 + cc * (1.0 + std::max(cs, 0.0)) * (xr + eta)) * (H / xl) * (H / nl);
-        const double v = k_.la - k_.lbe - 0.5 * (std::log(xl) + std::log(nl)) + std::max(V(pl), V(pr))
+        const double vl = V(pl), vr = V(pr);
+        const double v = k_.la - k_.lbe - 0.5 * (std::log(xl) + std::log(nl)) + (std::isnan(vr) ? kNaN : std::max(vl, vr))
           + 4.02 * s2 + s_xl + detail::stirling_rem(nl)
           + std::log(z1 + cc * eta) + 0.51;
         if (v < sup) sup = v;

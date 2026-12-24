@@ -150,8 +150,9 @@
 #' missing `n` is an error.
 #'
 #' An `NA` or `NaN` argument gives `NA`. Parameters outside the space described
-#' in Details, including a non-integer `size`, and probabilities outside
-#' \eqn{[0, 1]}{[0, 1]}, give `NaN` with a warning (`NA` for `rqpd2`).
+#' in Details, including a non-integer `size`, products `size * s` and `size * r`
+#' above the largest double, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give
+#' `NaN` with a warning (`NA` for `rqpd2`).
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
@@ -294,8 +295,9 @@ NULL
 #' missing `n` is an error.
 #'
 #' An `NA` or `NaN` argument gives `NA`. Parameters outside the space described
-#' in Details, including a non-integer `size`, and probabilities outside
-#' \eqn{[0, 1]}{[0, 1]}, give `NaN` with a warning (`NA` for `rqbd2`).
+#' in Details, including a non-integer `size`, a product `size * s` above the
+#' largest double, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give `NaN`
+#' with a warning (`NA` for `rqbd2`).
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.

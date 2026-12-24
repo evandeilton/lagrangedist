@@ -95,10 +95,21 @@ inline double log_product(DD A, double r, int m) noexcept {
   return e.valid ? lp + e.s0 : -std::numeric_limits<double>::infinity();
 }
 
-// (1/r) D(A, m) for A - m = -r e, D(x, m) = x log(x/m) + m - x, without a division by r near A = m
-inline double deviance_step(double A, double m, double e, double r) noexcept {
-  const double g = e / (A + m), v = r * g;
-  return (std::fabs(v) < 0.25) ? e * v - 2.0 * A * g * detail::atanh_series(v) : A * std::log(A / m) / r + e;
+// x m / M for m <= M; the quotient comes first where the product overflows
+inline double share(double x, double m, double M) noexcept {
+  const double v = x * m;
+  return (v < detail::kInf) ? v / M : x * (m / M);
+}
+
+// (1/r) D(A1, m) for m = A M1 / M and A1 - m = -r e, D(x, m) = x log(x/m) + m - x, without a division by r
+// near A1 = m
+inline double deviance_step(double A1, double A, double M1, double M, double e, double r) noexcept {
+  const double m = share(A, M1, M), g = e / (A1 + m), v = r * g;
+  // The factor 2 goes with g, since 2 A1 can overflow
+  if (std::fabs(v) < 0.25) return e * v - A1 * (2.0 * g) * detail::atanh_series(v);
+  // m can underflow at y = 0 for a small p and a large M; its logarithm is then added by factors
+  const double q = A1 / m;
+  return A1 * ((q < detail::kInf) ? std::log(q) : std::log(A1 / A) + std::log(M) - std::log(M1)) / r + e;
 }
 
 // Log-PMF of the QPD-II for the equivalent parameters with r >= 0, (s, r) -> (s + r, -r) for r < 0.
@@ -144,22 +155,34 @@ inline double qpd2_logpmf_scalar(int y, int n, double p, double s, double r,
   // (y - n p) / M with the product n p exact
   const DD g = detail::two_prod(dn, p);
   const double del = ((dy - g.h) - g.l) / M;
-  const double E = detail::deviance(dy, dn * M1 / M, del) + detail::deviance(z, dn * M2 / M, -del)
-    + deviance_step(A1, A * M1 / M, del, r) + deviance_step(A2, A * M2 / M, -del, r);
-  const auto S = [r](double x) { return (r > 0.0) ? detail::stirling_rem(x / r) : 0.0; };
+  const double E = detail::deviance(dy, share(dn, M1, M), del) + detail::deviance(z, share(dn, M2, M), -del)
+    + deviance_step(A1, A, M1, M, del, r) + deviance_step(A2, A, M2, M, -del, r);
+  // Below the smallest normal number x / r loses digits, and S(x) is -log(2 pi x / r) / 2 up to 1e-304
+  const auto S = [r](double x) {
+    if (!(r > 0.0)) return 0.0;
+    const double v = x / r;
+    if (v >= std::numeric_limits<double>::min()) return detail::stirling_rem(v);
+    return 0.5 * (std::log(r) - std::log(x)) - detail::kLogSqrt2Pi;
+  };
   // log(1 + v) = log(ratio) / 2 for the ratio of factors 1 + v. Below v = -1/2 the condition number
   // |v / {(1 + v) log(1 + v)}| exceeds 1.44 and grows without bound; the factors are then used directly.
-  const auto half_log = [](double v, double ratio) { return 0.5 * ((v < -0.5) ? std::log(ratio) : std::log1p(v)); };
+  // Where v overflows, 1 + v = X1 X2 / (c1 c2 X) is far above 1 and its logarithm is added by factors.
+  const auto half_log = [](double v, double ratio, double X1, double c1, double X2, double c2, double X) {
+    if (v < detail::kInf) return 0.5 * ((v < -0.5) ? std::log(ratio) : std::log1p(v));
+    return 0.5 * (std::log(X1 / X) + std::log(X2) - std::log(c1) - std::log(c2));
+  };
   if (y == 0) {
-    return end_value(-(half_log(p * dn * t1 / (q * M), M2 / (q * M)) + half_log(p * dn * s1 / (q * A), A2 / (q * A)) + E
+    return end_value(-(half_log(p * dn * t1 / (q * M), M2 / (q * M), M2, q, 1.0, 1.0, M)
+             + half_log(p * dn * s1 / (q * A), A2 / (q * A), A2, q, 1.0, 1.0, A) + E
              + (S(A2) - S(A)) - (S(M2) - S(M))), p);
   }
   if (y == n) {
-    return end_value(-(half_log(q * dn * t1 / (p * M), M1 / (p * M)) + half_log(q * dn * s1 / (p * A), A1 / (p * A)) + E
+    return end_value(-(half_log(q * dn * t1 / (p * M), M1 / (p * M), M1, p, 1.0, 1.0, M)
+             + half_log(q * dn * s1 / (p * A), A1 / (p * A), A1, p, 1.0, 1.0, A) + E
              + (S(A1) - S(A)) - (S(M1) - S(M))), q);
   }
   const auto half = [&](double x, double X1, double X2, double X) {
-    return half_log(x * (p * p * z + q * q * dy + dy * z * x) / (p * q * X), (X1 / p) * (X2 / q) / X);
+    return half_log(x * (p * p * z + q * q * dy + dy * z * x) / (p * q * X), (X1 / p) * (X2 / q) / X, X1, p, X2, q, X);
   };
   return -(half(t1, M1, M2, M) + half(s1, A1, A2, A) + 0.5 * std::log(dy * (z / dn)) + detail::kLogSqrt2Pi + E
            + (detail::stirling_rem(dy) + detail::stirling_rem(z) - detail::stirling_rem(dn))

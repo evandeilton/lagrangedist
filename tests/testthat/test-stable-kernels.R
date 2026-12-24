@@ -329,8 +329,8 @@ test_that("the QPD-II parameter space is decided without rounding error", {
   expect_identical(is.finite(d), x[, 5] == 1)
 })
 
-test_that("QPD-II probabilities that overflow give NaN or NA with a warning", {
-  f <- function(fun, x, ...) fun(x, 5, 0.25, 0x1.ade5b7c1b4f2dp+1020, 2^259, ...)
+test_that("QPD-II laws with size * s above the largest double give NaN or NA with a warning", {
+  f <- function(fun, x, ...) fun(x, 5, 0.25, 0x1.ade5b7c1b4f2dp+1021, 2^259, ...)
   expect_warning(d <- f(dqpd2, 0), "NaNs produced")
   expect_warning(p <- f(pqpd2, 0), "NaNs produced")
   expect_warning(u <- f(pqpd2, 0, lower.tail = FALSE), "NaNs produced")
@@ -338,4 +338,55 @@ test_that("QPD-II probabilities that overflow give NaN or NA with a warning", {
   expect_warning(a <- f(rqpd2, 3, method = "alias"), "NAs produced")
   expect_identical(c(d, p, u), rep(NaN, 3))
   expect_identical(c(r, a), rep(NA_integer_, 6))
+})
+
+test_that("QPD-II log-probabilities are accurate for s and r up to the end of the double range", {
+  # References: product of the exact factors with 320 bits
+  y <- c(48, 5, 3, 3, 3, 8)
+  size <- c(58, 10, 8, 8, 8, 8)
+  prob <- c(0x1.e058bc0cp-1, 0.3, 0.25, 0.25, 0.25, 1e-120)
+  s <- c(1e200, 1e155, 1e300, 0, 1e200, 0)
+  r <- c(0, 0, 1e299, 1e200, -1e199, 1e200)
+  ref <- c(-467.46189798128808, -360.77967061230393, -694.39323160932417, -462.81960369180318,
+           -464.03445569045776, -276.31021115928548)
+  expect_equal(dqpd2(y, size, prob, s, r, log = TRUE), ref, tolerance = 1e-14)
+  expect_equal(dqbd2(48, 58, 0x1.e058bc0cp-1, 1e200), exp(ref[1]), tolerance = 1e-12)
+  # size * s is 1.05 * 2^1023
+  s <- 0x1.ade5b7c1b4f2dp+1020
+  expect_equal(dqpd2(0:5, 5, 0.25, s, 2^259, log = TRUE), tolerance = 1e-14,
+               c(-0.28768207245178093, -709.87190023890465, -710.44726438380821, -710.44726438380821,
+                 -709.87190023890465, -1.3862943611198906))
+  expect_equal(pqpd2(0:5, 5, 0.25, s, 2^259), c(rep(0.75, 5), 1), tolerance = 1e-14)
+})
+
+test_that("QPD-II tails and quantiles are accurate for a tiny prob and a large r", {
+  # The law is close to prob at size and 1 - prob at 0
+  p <- 0x1.71151132523dbp-801
+  r <- 0x1.80cbf40ec8b42p+304
+  expect_equal(pqpd2(0:1, 2, p, 0, r, lower.tail = FALSE, log.p = TRUE), rep(-554.84504943580164, 2), tolerance = 1e-14)
+  p <- 0x1.1191358ca673cp-412
+  r <- 0x1.00d0df4a86979p+662
+  expect_equal(pqpd2(0:8, 9, p, 0, r), rep(1, 9))
+  expect_equal(qqpd2(0.5, 9, p, 0, r), 0)
+})
+
+test_that("the warning of the QPD-II functions names invalid and too large parameters", {
+  for (f in list(dqpd2, pqpd2)) {
+    expect_warning(v <- f(5, 10, 0.3, 1e308, 0), "invalid or beyond the range of double precision")
+    expect_true(is.nan(v))
+  }
+})
+
+test_that("the regime is decided by phi < phi_min(beta) where b underflows", {
+  tiny <- 2^-1074
+  phi <- c(1, 1, 1 + 2^-52, 1 - 2^-53, 2^540, 2^1000 * (1 - 2^-40), 2^1022 * (1 - 2^-53), 2^540)
+  beta <- c(tiny, -tiny, tiny, tiny, -2^540, -2^1000, -2^1022, -2^540 * (1 - 2^-53))
+  expect_identical(lkd_is_truncated(phi, beta), c(TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, FALSE))
+  # Zero of the last factor at 2 mu / |beta| to first order
+  expect_equal(lkd_support_end(2^-100, 1, c(tiny, -tiny)) / 2^975, c(1, 1), tolerance = 1e-15)
+  expect_equal(qlkd(1, 2^-100, 1, tiny, truncate = TRUE) / 2^975, 1, tolerance = 1e-15)
+  # The end is above the largest double
+  expect_warning(v <- lkd_support_end(1, phi[5:7], beta[5:7]), "NaNs produced")
+  expect_true(all(is.nan(v)))
+  expect_equal(dlkd(0:5, 3, 1, tiny, truncate = TRUE), dpois(0:5, 3), tolerance = 1e-14)
 })

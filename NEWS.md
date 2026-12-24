@@ -14,3 +14,6 @@
   `lkd::xmax_support_orth(mu, phi, beta)` gives the end of the support without a
   tolerance, or `lkd::kMaxCount` when it is at or above that value.
 * Derivatives of the truncated form stay accurate next to a change of the support.
+* `dqbd2()` and `dqpd2()` keep their relative accuracy while `size * s` and
+  `size * r` are below the largest double.
+* `lkd_is_truncated()` compares `phi` with its minimum exactly for every `beta`.

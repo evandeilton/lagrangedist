@@ -85,8 +85,9 @@ a parameter of length zero gives \code{NA} with a warning, and a negative or
 missing \code{n} is an error.
 
 An \code{NA} or \code{NaN} argument gives \code{NA}. Parameters outside the space described
-in Details, including a non-integer \code{size}, and probabilities outside
-\eqn{[0, 1]}{[0, 1]}, give \code{NaN} with a warning (\code{NA} for \code{rqpd2}).
+in Details, including a non-integer \code{size}, products \code{size * s} and \code{size * r}
+above the largest double, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give
+\code{NaN} with a warning (\code{NA} for \code{rqpd2}).
 }
 \description{
 Density, distribution function, quantile function and random generation for

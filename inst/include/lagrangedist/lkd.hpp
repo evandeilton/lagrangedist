@@ -92,8 +92,8 @@ inline int to_count(double v) noexcept {
   return (v < static_cast<double>(kMaxCount)) ? static_cast<int>(v) : kMaxCount;
 }
 
-// Support end x_max from (a, b, beta) when d = -(b + min(beta, 0)) > 0, -1 if non-truncated. Rounding can
-// move it by one count next to a tie: xmax_support_orth decides from (mu, phi, beta) exactly.
+// Support end x_max from (a, b, beta) when d = -(b + min(beta, 0)) > 0, -1 if non-truncated, at most kMaxCount.
+// Rounding can move it by one count next to a tie. Where (a + |beta|)/d is not finite: 1, a lower bound.
 inline int xmax_support(double a, double b, double beta) noexcept {
   const double d = -(b + std::min(beta, 0.0));
   // On the boundary the rounding of b leaves a residue of at most eps / 2 relative to 1 - beta + |beta|;
@@ -120,11 +120,12 @@ inline int xmax_support(double a, double b, double beta) noexcept {
 // phi - (1 - beta) for beta < 0
 inline bool is_truncated_orth(double phi, double beta) noexcept { return Kernel(1.0, phi, beta).b < 0.0; }
 
-// Last count with positive probability, by the exact sign of the smallest factor; -1 for
-// phi >= phi_min(beta), and kMaxCount when it exceeds the int range
+// Last count with positive probability, by the exact sign of the smallest factor; -1 for phi >= phi_min(beta)
+// and kMaxCount from that value on. Where the end cannot be formed: min(kMaxCount, a lower bound of it).
 inline int xmax_support_orth(double mu, double phi, double beta) noexcept {
-  const double xm = Kernel(mu, phi, beta).support_end();
-  return (xm == kInf) ? -1 : to_count(xm);
+  const Kernel k(mu, phi, beta);
+  const double xm = k.support_end();
+  return (xm == kInf && !(k.b < 0.0)) ? -1 : to_count(xm);
 }
 
 // Map (a, b, beta) with beta < 0 to the beta >= 0 parameters of the same PMF

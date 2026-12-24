@@ -35,6 +35,8 @@ sources. The interface consists of scalar functions in two namespaces:
 \code{lkd} \tab \code{logpmf_mubbeta} \tab log mass \cr
 \code{lkd} \tab \code{derivs_orth} \tab derivatives \cr
 \code{lkd} \tab \code{eval_trunc_orth} \tab truncated form \cr
+\code{lkd} \tab \code{xmax_support_orth} \tab last count \cr
+\code{lkd} \tab \code{xmax_support} \tab last count, rounded \cr
 \code{lkd} \tab \code{lkd_cdf_scalar} \tab distribution \cr
 \code{lkd} \tab \code{lkd_quantile_scalar} \tab quantile \cr
 \code{lkd} \tab \code{rlkd_inversion} \tab sampling \cr
@@ -59,6 +61,12 @@ the expected information matrix are with respect to
 \eqn{(p, s, r)}{(p, s, r)}. \code{eval_trunc_orth} also gives the normalizing
 constant and the moments, and the sampling functions of \code{lkd} take a
 user-supplied generator.
+\code{xmax_support_orth} and \code{xmax_support} take \eqn{(\mu, \phi, \beta)}{(mu, phi, beta)}
+and \eqn{(a, b, \beta)}{(a, b, beta)} and return an \code{int}: -1 for a law that is not
+truncated, and at most \code{lkd::kMaxCount}, which stands for every larger count. An
+end that cannot be formed in double precision is replaced by an integer lower
+bound of it, for which \code{lkd_support_end()} gives \code{NaN}; \code{xmax_support} then
+returns 1.
 The argument \code{order} of the derivative functions selects the value only
 (0), the gradient (1) or the gradient and Hessian (2).
 }
