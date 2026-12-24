@@ -92,15 +92,12 @@ inline int to_count(double v) noexcept {
   return (v < static_cast<double>(kMaxCount)) ? static_cast<int>(v) : kMaxCount;
 }
 
-// Support end x_max from (a, b, beta) when d = -(b + min(beta, 0)) > 0; returns -1 if non-truncated. The
-// rounding of b and the ceiling leave the last point undecided when (a + |beta|)/d is within rounding of
-// an integer: use xmax_support_orth, which decides from (mu, phi, beta) exactly.
+// Support end x_max from (a, b, beta) when d = -(b + min(beta, 0)) > 0, -1 if non-truncated. Rounding can
+// move it by one count next to a tie: xmax_support_orth decides from (mu, phi, beta) exactly.
 inline int xmax_support(double a, double b, double beta) noexcept {
   const double d = -(b + std::min(beta, 0.0));
-  // On the boundary d is exactly 0, but rounding in b leaves a residue of order eps * (1 - beta + |beta|);
-  // a residue of that size is the non-truncated case, not a finite support of ~1e16 points.
-  // The residue is at most eps / 2 when phi is one rounding away from phi_min; 16 also covers phi
-  // obtained through a link function (exp, plogis).
+  // On the boundary the rounding of b leaves a residue of at most eps / 2 relative to 1 - beta + |beta|;
+  // 16 eps also covers phi obtained through a link function (exp, plogis).
   const double tol = 16.0 * std::numeric_limits<double>::epsilon() * (1.0 - beta + std::abs(beta));
   if (d <= tol) return -1;
   const double ratio = (a + std::abs(beta)) / d;
@@ -139,10 +136,8 @@ inline void fold_shape(double& a, double& b, double& beta) noexcept {
   beta = -beta / omb;
 }
 
-// TRUE when sum_{k > x} (k + 1)^m p(k) < exp(log_ref - kLogNegl).
-// The tail is bounded by a geometric series: rho >= p(k+1)/p(k) for all k >= x (needs x >= 2).
-// The default m = 4 covers the largest moment in use, the square of a score term of order k^2;
-// m = 0 is enough for a probability.
+// TRUE when sum_{k > x} (k + 1)^m p(k) < exp(log_ref - kLogNegl), by a geometric bound of p(k+1)/p(k), k >= x >= 2.
+// m = 4 covers the square of a score term of order k^2; m = 0 is enough for a probability.
 inline bool tail_negligible(int x, double lp, double lp_prev, double log_ref,
                             double a, double b, double beta, int m = 4) noexcept {
   if (x < 2 || lp - log_ref > -kLogNegl) return false;
@@ -206,11 +201,8 @@ inline double logpmf_mubbeta(int y, double mu, double b, double beta) noexcept {
   return logpmf_orth(y, mu, (1.0 - beta) / (w * w), beta);
 }
 
-// First count with non-negligible mass in a sum over 0..last: for large mu the terms far below the
-// mode are skipped, so the cost grows with the standard deviation instead of mu. The skipped mass is
-// negligible relative to min(p(m), exp(log_ref)), m = min(mu, last). Returns 0 unless the PMF is
-// log-concave on [1, m], where p(k-1)/p(k) is largest at the right end of the skipped range.
-// Below mu = 1000 the full sum takes microseconds and there is nothing to gain.
+// First count of a sum over 0..last: for mu >= 1000 a left part negligible against min(p(m), exp(log_ref)),
+// m = min(mu, last), is skipped to save time. 0 unless the PMF is log-concave on [1, m], as the bound needs.
 inline int first_count(int last, double mu, double b, double beta,
                        double log_ref = std::numeric_limits<double>::infinity()) noexcept {
   if (mu < 1000.0 || last < 1000) return 0;
@@ -247,9 +239,8 @@ inline int first_count(int last, double mu, double b, double beta,
   return 0;
 }
 
-// Factor f of the mass function that vanishes at an edge of the parameter region, with its gradient and
-// its Hessian (mumu, muphi, mubeta, phiphi, phibeta, betabeta): the smallest factor E of the last count,
-// or a = mu w, which is common to all counts y >= 1
+// Smallest factor f of the last count, which vanishes at a support change, with its gradient and its Hessian
+// (mumu, muphi, mubeta, phiphi, phibeta, betabeta)
 struct VanishingFactor {
   double f, g[3], h[6];
 };
@@ -261,16 +252,14 @@ inline VanishingFactor linear_factor(double f, double r, double w, double f_beta
            r * (w / (4.0 * phi * omb)), -r * (w / (4.0 * omb * omb))}};
 }
 
-// TRUE when centered_sums uses the closed form for the factors E + h i, i = 0, ..., n. It loses about
-// (E / (h n))^3 units of rounding: it is used up to a ratio of 1, and up to 10, the limit of
-// eval_linear_prod, where the sum over pairs is long. The limits only affect cost and digits.
+// TRUE when centered_sums uses the closed form for E + h i, i = 0, ..., n. It loses about (E / (h n))^3 roundings, so
+// the ratio is limited to 1, or to 10 for long sums, where pairs are slow; this only affects cost and digits.
 inline bool centered_closed(double E, double h, int n) noexcept {
   return h == 0.0 || (n >= 32 && E < h * (n + 1.0) * (n < 1000 ? 1.0 : 10.0));
 }
 
-// Sums over the factors f_j = A + beta j, j = 1, ..., y - 1, of (j - y/2)^s / f_j^r for b < 0 and y >= 2,
-// stored as s_rs. E > 0 is the smallest factor; the others are E + |beta| i, i = 1, ..., n = y - 2. With
-// `without_E` the term of E is left out.
+// Sums over f_j = A + beta j, j = 1, ..., y - 1, of (j - y/2)^s / f_j^r, stored as s_rs, for b < 0 and y >= 2.
+// E > 0 is the smallest f_j, the others are E + |beta| i, i = 1, ..., y - 2; `without_E` leaves its term out.
 inline LinearProdEval centered_sums(double E, double beta, int y, int order, bool without_E) noexcept {
   const double h = std::abs(beta), sg = (beta < 0.0) ? -1.0 : 1.0, m = 0.5 * (static_cast<double>(y) - 2.0);
   LinearProdEval s{true, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
@@ -316,10 +305,8 @@ inline LinearProdEval centered_sums(double E, double beta, int y, int order, boo
   return s;
 }
 
-// Observation-level log-PMF + exact 1st & 2nd derivatives in orthogonal (mu, phi, beta) (Theorem 6), with
-// the kernel of these parameters. With log_a = FALSE the derivatives are those of log P(y) - log(a) for
-// y >= 1. With `last`, for b < 0 and y >= 2, log(E) is also left out, E the smallest factor, and `last`
-// receives E and its derivatives.
+// Log-PMF and derivatives in (mu, phi, beta) (Theorem 6). log(a) is left out for y >= 1 if log_a = FALSE, and
+// log(E), E the smallest factor, if `last` is given (b < 0, y >= 2), which receives E and its derivatives.
 inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a = true,
                              VanishingFactor* last = nullptr) noexcept {
   const double mu = kernel.mu, phi = kernel.phi, beta = kernel.bi;
@@ -344,11 +331,8 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
     return out;
   }
 
-  // Partial derivatives of w and A wrt (mu, phi, beta):
-  //   a = mu * w,  b = (1 - beta) - w,  A = (mu - y)*w + (1 - beta)*y
-  //   dw/dphi  = -w / (2*phi)
-  //   dw/dbeta = -w / (2*(1 - beta))
-  //   d2w/dphi2 = 3*w / (4*phi^2),  d2w/dphi dbeta = w / (4*phi*(1 - beta)),  d2w/dbeta2 = -w / (4*(1 - beta)^2)
+  // Partial derivatives in (mu, phi, beta) of w = sqrt((1 - beta) / phi) and A = (mu - y) w + (1 - beta) y,
+  // from dw/dphi = -w / (2 phi) and dw/dbeta = -w / {2 (1 - beta)}
   const double dw_dphi = -w / (2.0 * phi);
   const double dw_dbeta = -w / (2.0 * omb);
   const double mmy = mu - dy;
@@ -402,11 +386,8 @@ inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a 
 
   const double d2psib = d2psi(beta);
 
-  // For l_i = ind1 * (log(mu) + log(w)) + A * psi(beta) + sum log(A + beta*j) - lgamma(y+1):
-  // Note: d(log w)/dphi = -1/(2*phi), d2(log w)/dphi2 = 1/(2*phi^2)
-  //       d(log w)/dbeta = -1/(2*(1-beta)), d2(log w)/dbeta2 = -1/(2*(1-beta)^2)
-  //       d2(log w)/(dphi dbeta) = 0!
-  // Since d2A/(dx dbeta) = -(dA/dx) / {2 (1 - beta)} for x = mu, phi, g2 holds both terms of the sums
+  // Hessian of ind1 log(a) + A psi(beta) + sum log(f_j); that of log(a) is diagonal. Since d2A/(dx dbeta) =
+  // -(dA/dx) / {2 (1 - beta)} for x = mu, phi, g2 holds both terms of the sums.
   out.h_mumu = -(ind1 / mu) / mu - dA_dmu * dA_dmu * s20; // mu * mu can underflow
   out.h_muphi = dw_dphi * C1 - dA_dmu * dA_dphi * s20;
   out.h_mubeta = dw_dbeta * psib + dA_dmu * dpsib - dA_dmu * g2;
@@ -427,38 +408,63 @@ inline ObsDerivs derivs_orth(int y, double mu, double phi, double beta, int orde
   return derivs_orth(y, Kernel(mu, phi, beta, static_cast<double>(y)), order);
 }
 
-// Mean score u and c = E[H] + Cov(U) over a set of counts, U and H the score and Hessian of log P
+// Over a set of counts: mean score u = E[U], d = E[U - U(y)] and c = E[H - H(y)] + Cov(U), y the observed
+// count, whose own term is then exactly zero
 struct ScoreMoments {
-  double u[3], c[6];
+  double u[3], d[3], c[6];
 };
 
-// Moments over the union of a set `s` and a disjoint set of probability p = kappa f, whose terms share the
-// factor f > 0; `t` has the moments of that set with log(f) left out, and Q = 1 - p. With r = t.u - s.u and
-// g, h the gradient and Hessian of f, the mean score is Q s.u + p t.u + kappa g and
-//   c = Q s.c + kappa (h + Q (g r' + r g')) - kappa^2 g g' + p (t.c + Q r r').
-// E[H] and Cov(U) contain -kappa g g'/f and kappa g g'/f, unbounded as f -> 0, which cancel exactly.
-inline void join_factor(ScoreMoments& s, const ScoreMoments& t, const VanishingFactor& f,
-                        double kappa, double p, double Q) noexcept {
+// Contribution of a factor f common to a set of probability p = kappa f, in a union with a set of
+// probability Q = 1 - p: g = p f'/f to u, d to d, and c to c
+struct FactorTerms {
+  double g[3], d[3], c[6];
+};
+
+// Terms of the smallest factor E of a last count that is not observed, bounded as E -> 0
+inline FactorTerms last_factor_terms(const VanishingFactor& E, double kappa) noexcept {
+  FactorTerms t{};
+  for (int i = 0, k = 0; i < 3; ++i) {
+    t.g[i] = t.d[i] = kappa * E.g[i];
+    for (int j = i; j < 3; ++j, ++k) t.c[k] = kappa * E.h[k] - (kappa * E.g[i]) * (kappa * E.g[j]);
+  }
+  return t;
+}
+
+// Terms of a = mu w, common to the counts y >= 1; pm = p / mu, q1 = Q / mu, q2 = Q / mu^2, `observed` if y >= 1.
+// The Hessian of log(a) is diagonal, so that only p Q l l', l its gradient, is left off the diagonal.
+inline FactorTerms first_factor_terms(double phi, double omb, double pm, double q1, double q2, double p, double Q,
+                                      bool observed) noexcept {
+  const double lp = -0.5 / phi, lb = -0.5 / omb, s = observed ? -Q : p;
+  return {{pm, p * lp, p * lb}, {observed ? -q1 : pm, s * lp, s * lb},
+          {observed ? (1.0 + p) * q2 : -pm * pm, p * q1 * lp, p * q1 * lb,
+           (2.0 * s + p * Q) * lp * lp, p * Q * lp * lb, (p * Q - 2.0 * s) * lb * lb}};
+}
+
+// Moments over the union of `s` and a disjoint set of probability p = 1 - Q with moments `t` computed
+// without its common factor, whose terms are `f`; the parts that grow without bound cancel in `f`
+inline void join_factor(ScoreMoments& s, const ScoreMoments& t, const FactorTerms& f, double p, double Q) noexcept {
   double r[3];
   for (int i = 0; i < 3; ++i) r[i] = t.u[i] - s.u[i];
   for (int i = 0, k = 0; i < 3; ++i) {
     for (int j = i; j < 3; ++j, ++k) {
-      s.c[k] = Q * s.c[k] + kappa * (f.h[k] + Q * (f.g[i] * r[j] + r[i] * f.g[j]))
-        - (kappa * f.g[i]) * (kappa * f.g[j]) + p * (t.c[k] + Q * r[i] * r[j]);
+      s.c[k] = Q * s.c[k] + f.c[k] + (Q * f.g[i]) * r[j] + r[i] * (Q * f.g[j]) + p * (t.c[k] + Q * r[i] * r[j]);
     }
   }
-  for (int i = 0; i < 3; ++i) s.u[i] = Q * s.u[i] + p * t.u[i] + kappa * f.g[i];
+  for (int i = 0; i < 3; ++i) {
+    s.u[i] = Q * s.u[i] + p * t.u[i] + f.g[i];
+    s.d[i] = Q * s.d[i] + p * t.d[i] + f.d[i];
+  }
 }
 
-inline ScoreMoments single_count(const ObsDerivs& d) noexcept {
-  return {{d.g_mu, d.g_phi, d.g_beta}, {d.h_mumu, d.h_muphi, d.h_mubeta, d.h_phiphi, d.h_phibeta, d.h_betabeta}};
+// Moments of one count with derivatives d, relative to those of the observed count
+inline ScoreMoments single_count(const ObsDerivs& d, const ObsDerivs& y) noexcept {
+  return {{d.g_mu, d.g_phi, d.g_beta}, {d.g_mu - y.g_mu, d.g_phi - y.g_phi, d.g_beta - y.g_beta},
+          {d.h_mumu - y.h_mumu, d.h_muphi - y.h_muphi, d.h_mubeta - y.h_mubeta,
+           d.h_phiphi - y.h_phiphi, d.h_phibeta - y.h_phibeta, d.h_betabeta - y.h_betabeta}};
 }
 
-// Truncated and normalized LKD. The log-probability, normalizer, mean and variance come from Law; the
-// score and Hessian subtract the moments of the score over the support:
-// score = U(y) - E[U], Hessian = H(y) - E[H] - Cov(U), over the support of the value. At a tie of the
-// support test they are those of the law without the tied count. t_used is -1 without truncation and
-// kMaxCount when the support ends beyond the int range.
+// Truncated and normalized LKD: score U(y) - E[U] and Hessian H(y) - E[H] - Cov(U) on the support of the value, which
+// leaves out a tied count. t_used is -1 without truncation and kMaxCount for an end beyond the int range.
 inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
                                  int order, int t_cap = -1) noexcept {
   TruncEval out{};
@@ -483,14 +489,16 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   const double dy = static_cast<double>(y);
   if (dy > law.xm) return out;
 
-  const ObsDerivs d_y = (order >= 1) ? derivs_orth(y, law.k, order) : ObsDerivs{};
+  // For a sum over the support log(a) is left out of the derivatives at y, as for the other counts
+  const bool pass = !blocks && law.xm < kInf;
+  const ObsDerivs d_y = (order >= 1) ? derivs_orth(y, law.k, order, !pass) : ObsDerivs{};
   if (order >= 1 && !d_y.valid) { // y is in the support: a value out of the range of doubles
     out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
     return out;
   }
   const double ll_y = (order >= 1) ? d_y.ll : law.k.logpmf(dy);
   out.t_used = (law.xm < kInf) ? to_count(law.xm) : -1;
-  if (blocks || law.xm == kInf) {
+  if (!pass) {
     out.valid = true;
     out.log_Kt = law.log_z;
     law.moments(out.mu_t, out.var_t);
@@ -501,9 +509,8 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
     return out;
   }
 
-  // One pass over the support in O(1) memory: with q = p(x) / sum_{k<=x} p(k), means follow
-  // E += q * (v - E) and covariances C = (1 - q) * (C + q * dv_i * dv_j), free of cancellation. The sum
-  // is exp(lp_max) (1 + rest), so that the log-probability of the largest term is -log(1 + rest).
+  // One pass in O(1) memory with running means and covariances, free of cancellation. The sum is exp(lp_max) (1 + rest),
+  // so that the log-probability of the largest term is -log(1 + rest).
   const double w = std::sqrt((1.0 - beta) / phi), a = mu * w, b = 1.0 - beta - w;
   double lp_max = -std::numeric_limits<double>::infinity(), rest = 0.0;
   int x_max = -1;
@@ -515,10 +522,10 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
 
   const int x0 = first_count(out.t_used, mu, b, beta);
   for (int x = x0; x <= out.t_used; ++x) {
-    // The last count has the vanishing factor E, left out here and joined below
-    const bool is_last = order >= 1 && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm;
+    // The last count has the vanishing factor E, left out here and joined below unless it is the observed one
+    const bool split = order >= 1 && x != y && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm;
     VanishingFactor E{};
-    const ObsDerivs d = derivs_orth(x, law.k, order, false, is_last ? &E : nullptr);
+    const ObsDerivs d = (order >= 1 && x == y) ? d_y : derivs_orth(x, law.k, order, false, split ? &E : nullptr);
     // Every count of the support has positive probability, so only the loss of the range of doubles or an
     // interrupt ends the pass
     if (!d.valid) {
@@ -544,7 +551,7 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
       ll_prev = d.ll;
       continue;
     }
-    const ScoreMoments sx = single_count(d);
+    const ScoreMoments sx = single_count(d, d_y);
     if (x == 0) {
       s0 = sx;
     } else {
@@ -553,22 +560,22 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
         lp1 = d.ll;
       }
       const double r = std::exp(d.ll - lp1);
-      if (is_last) {
+      if (split) {
         // exp(log P - log E) stays in range where P underflows
         const double total = m1 + r;
-        join_factor(s1, sx, E, std::exp(d.ll - std::log(E.f) - lp1) / total, r / total, m1 / total);
+        const double p = r / total, Q = m1 / total, kappa = std::exp(d.ll - std::log(E.f) - lp1) / total;
+        join_factor(s1, sx, last_factor_terms(E, kappa), p, Q);
         m1 = total;
       } else {
-        // Updates of the mean Hessian plus covariance: c = (1 - p) (c + p dv dv') + p H
+        // c = Q (c + p dv dv') + p H with Q = 1 - p formed without a difference
+        const double Q = m1 / (m1 + r), p = r / (m1 + r);
         m1 += r;
-        const double p = r / m1;
         double dv[3];
         for (int i = 0; i < 3; ++i) dv[i] = sx.u[i] - s1.u[i];
         for (int i = 0, k = 0; i < 3; ++i) {
-          for (int j = i; j < 3; ++j, ++k) {
-            s1.c[k] = (1.0 - p) * (s1.c[k] + p * dv[i] * dv[j]) + p * sx.c[k];
-          }
+          for (int j = i; j < 3; ++j, ++k) s1.c[k] = Q * (s1.c[k] + p * dv[i] * dv[j]) + p * sx.c[k];
           s1.u[i] += p * dv[i];
+          s1.d[i] = Q * s1.d[i] + p * sx.d[i];
         }
       }
     }
@@ -604,27 +611,24 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   out.ll_trunc = law.normalized(dy, ll_y);
   if (order <= 0) return out;
   // Counts y >= 1 have the common factor a, which vanishes with mu; P(0) is absent when x0 > 0
-  const double z = 1.0 + rest, Q = (x0 == 0) ? std::exp(law.k.lp0 - lp_max) / z : 0.0;
-  const double la = law.k.la + std::log(law.k.K); // log(a); the kernel holds a / K
-  const double p = std::exp(lp1 - lp_max) * m1 / z, kappa = std::exp(lp1 - la - lp_max) * m1 / z;
-  join_factor(s0, s1, linear_factor(a, mu, w, -a / (2.0 * (1.0 - beta)), phi, 1.0 - beta), kappa, p, Q);
-  out.g_mu = d_y.g_mu - s0.u[0];
-  out.g_phi = d_y.g_phi - s0.u[1];
-  out.g_beta = d_y.g_beta - s0.u[2];
+  const double z = 1.0 + rest, lq = (x0 == 0) ? law.k.lp0 - lp_max : -kInf, Q = std::exp(lq) / z;
+  const double la = law.k.la + std::log(law.k.K), lmu = std::log(mu); // log(a); the kernel holds a / K
+  const double p = std::exp(lp1 - lp_max) * m1 / z, pm = w * std::exp(lp1 - la - lp_max) * m1 / z;
+  // Q / mu^2 can be in range where Q underflows
+  const double q1 = std::exp(lq - lmu) / z, q2 = std::exp(lq - 2.0 * lmu) / z;
+  join_factor(s0, s1, first_factor_terms(phi, 1.0 - beta, pm, q1, q2, p, Q, y >= 1), p, Q);
+  out.g_mu = -s0.d[0]; out.g_phi = -s0.d[1]; out.g_beta = -s0.d[2];
   if (order >= 2) {
-    out.h_mumu     = d_y.h_mumu     - s0.c[0];
-    out.h_muphi    = d_y.h_muphi    - s0.c[1];
-    out.h_mubeta   = d_y.h_mubeta   - s0.c[2];
-    out.h_phiphi   = d_y.h_phiphi   - s0.c[3];
-    out.h_phibeta  = d_y.h_phibeta  - s0.c[4];
-    out.h_betabeta = d_y.h_betabeta - s0.c[5];
+    out.h_mumu = -s0.c[0]; out.h_muphi = -s0.c[1]; out.h_mubeta = -s0.c[2];
+    out.h_phiphi = -s0.c[3]; out.h_phibeta = -s0.c[4]; out.h_betabeta = -s0.c[5];
   }
+  // P(y) is unchanged by beta -> -beta / (1 - beta), whose derivative at 0 is -1, so odd derivatives in beta vanish
+  if (beta == 0.0) out.g_beta = out.h_mubeta = out.h_phibeta = 0.0;
   return out;
 }
 
-// Law of one parameter set, kept while the parameters repeat: the normalizer is then computed once.
-// The comparison is exact, because the probabilities can change by orders of magnitude within
-// rounding of a support change.
+// Law of one parameter set, kept while the parameters repeat, so that its normalizer is computed once. They are
+// compared exactly: probabilities can change by orders of magnitude within rounding of a support change.
 class LawCache {
 public:
   LawCache(bool truncate, int t_cap) noexcept : truncate_(truncate), t_cap_(t_cap) {}
@@ -678,11 +682,8 @@ inline double end_quantile(const Law& law, double p, bool lower_tail, bool log_p
   return truncate ? law.end_up() : kInf;
 }
 
-// Quantile of a distribution function cdf(v) = P(Y <= v) or P(Y > v) built on the law, for 0 < P < 1.
-// `ls` is the logarithm of the probability of the law itself, and `ls_lower` its tail; they only guide
-// the start. For phi and phi mu up to 1e12 the relative change of either tail between counts is far
-// above rounding, the computed cdf is monotone, and the answer does not depend on the start. Beyond,
-// the search starts at the mean for every p.
+// Quantile of cdf(v) = P(Y <= v) or P(Y > v) for 0 < P < 1. `ls`, `ls_lower` (log-probability and tail) only guide the
+// start; for phi or phi mu above 1e12 rounding could make the answer depend on it, so it is the mean for every p.
 template <typename Cdf>
 inline double law_quantile(const Law& law, double p, bool lower_tail, bool log_p,
                            double ls, bool ls_lower, const Cdf& cdf) {
@@ -757,10 +758,8 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
   return (y < 0 || total > kMaxCount) ? kNoDraw : static_cast<int>(total);
 }
 
-// TRUE when the total progeny of the branching process has the requested law: the non-truncated domain
-// without a truncation point
-// The slack of 1e-12 covers phi computed as phi_min in other parameters. The process then has phi
-// larger by at most 1e-12 relative to phi_min >= 1, far below what any number of int draws can resolve.
+// TRUE when the total progeny of the branching process has the requested law: non-truncated, without t_cap. The slack
+// 1e-12 covers phi computed as phi_min in other parameters, a change that no number of int draws can resolve.
 inline bool branching_applies(double phi, double beta, bool truncate, int t_cap) noexcept {
   return phi >= phi_min_full(fold_beta_nonneg(beta)) - 1e-12 && !(truncate && t_cap > 0);
 }

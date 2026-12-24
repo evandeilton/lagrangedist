@@ -101,6 +101,33 @@ test_that("derivatives with a truncation point are those of the law restricted t
   ), ncol = 14, byrow = TRUE), cap = TRUE)
 })
 
+test_that("derivatives are accurate when one count has nearly all the mass", {
+  # The scaled error is absolute where the reference is below 1; entries below 1e-25 are set to 0
+  expect_derivatives(matrix(c(
+    1, 1e-09, 1e-06, 0.0, 0, 0, 0,
+      0, 0, 0,
+      0, 0, 0,
+    1, 1e-06, 0.0001, 0.0, 0, 0, 0,
+      0, 0, 0,
+      0, 0, 0,
+    1, 1e-30, 0.001, 0.0, 9.999999999999993e+29, -16311.38830084189, 0,
+      -9.999999999999998e+59, 1.027528378403204e+19, 0,
+      24217082.45126266, 0, -2.801898050140314,
+    1, 4.439517111123706e-268, 3.8573093338838075e-07, 0.658626714865677, 0, 0, 0,
+      -8.281507648736082e+132, 0, 0,
+      0, 0, 0,
+    10, 10.444296429064321, 0.007720155262675119, 0.8998205192084424, -13.16727408320538, -476.3924529111401, -0.008425863588390731,
+      11.22030353531111, 4740.799701508196, -137.3712049374014,
+      356549.7772452227, -4969.726967966037, -182.2634655144336,
+    11, 10.444296429064321, 0.007720155262675119, 0.8998205192084424, 385408096356.911, 13871007001921.92, -958415132.3501745,
+      -1.485394007428658e+23, -5.345998403485434e+24, 3.693809557108786e+20,
+      -1.924048352643896e+26, 1.32941831569487e+22, -9.185542603571598e+17
+  ), ncol = 13, byrow = TRUE), tolerance = 1e-10)
+  # P(1) = 1 to double precision, so the derivatives of log P(1) are zero
+  d <- deriv(1, 1e-9, 1e-6, 0)
+  expect_lt(max(abs(c(d$grad, d$hess))), 1e-100)
+})
+
 test_that("the score has mean zero on every support", {
   # Supports that end at 1, at a tie (binomial) and next to a support change, on both sides of beta = 0
   p <- list(c(0.25, 0.25, 0), c(5, 0.5, 0.5), c(5, 0.5, -1), c(1.2304646480521952, 0.9285088764685662, 0.5),
