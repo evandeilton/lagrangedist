@@ -91,10 +91,14 @@
 #' are computed in extended precision, so that they keep their accuracy next to the
 #' boundary of the parameter space. If \eqn{A}{A}, \eqn{A_1}{A1} or
 #' \eqn{A_2}{A2} is not positive, which requires a negative \eqn{s}{s} in these
-#' parameters, the product of the factors is evaluated instead. The error of
-#' \eqn{\log P(y)}{log P(y)} relative to \eqn{1 + |\log P(y)|}{1 + |log P(y)|} was
-#' measured on about 157,000 parameter sets, some with a factor as small as 1e-14: the
-#' maximum was 3.1e-15 with the first form and 9.7e-14 with the product. Membership of
+#' parameters, and at \eqn{y = 0}{y = 0} and \eqn{y = n}{y = n}, the same expansion is
+#' applied to the products from their first factors, with \eqn{A + r}{A + r},
+#' \eqn{A_1 + r}{A1 + r} and \eqn{A_2 + r}{A2 + r} in place of the three. The error of
+#' \eqn{\log P(y)}{log P(y)} divided by \eqn{\max(1, |\log P(y)|)}{max(1, |log P(y)|)}
+#' was measured on about 73,000 points with `size` up to 10,000, `prob` down to the
+#' smallest positive double and `s` and `r` over the whole range of double precision:
+#' the maximum was 3.3e-15, and 8.8e-15 for parameters within a few rounding
+#' units of the boundary of the parameter space. Membership of
 #' the parameter space is decided by the exact sign of each factor.
 #'
 #' *Tail sums and quantiles.* `pqpd2` adds the probabilities of the side whose
@@ -150,9 +154,10 @@
 #' missing `n` is an error.
 #'
 #' An `NA` or `NaN` argument gives `NA`. Parameters outside the space described
-#' in Details, including a non-integer `size`, products `size * s` and `size * r`
-#' above the largest double, and probabilities outside \eqn{[0, 1]}{[0, 1]}, give
-#' `NaN` with a warning (`NA` for `rqpd2`).
+#' in Details, including a non-integer `size`, and probabilities outside
+#' \eqn{[0, 1]}{[0, 1]}, give `NaN` with a warning (`NA` for `rqpd2`). So do
+#' parameters for which `size * s`, `size * r` or `size * s + size * r` is above
+#' the largest double in absolute value.
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.

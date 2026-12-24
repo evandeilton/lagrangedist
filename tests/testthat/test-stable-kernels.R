@@ -125,7 +125,7 @@ test_that("QBD-II and QPD-II keep their digits at the boundary of the parameter 
                       -32.3896665380111519), 2e-15)
 })
 
-test_that("QPD-II with a nonpositive first term p + y s or 1 + n s is evaluated from its factors", {
+test_that("QPD-II with a nonpositive first term p + y s or 1 + n s is accurate", {
   # y, size, prob, s, r and the exact log-probability; p + y s <= 0 or 1 + size s <= 0 with r >= 0
   x <- matrix(c(
     0, 40, 0.98219342079877825, -0.00044522740589715283, 2.611305816961599e-06, -404.901829168869809,
@@ -140,7 +140,10 @@ test_that("QPD-II with a nonpositive first term p + y s or 1 + n s is evaluated 
     15, 23, 0.00234021741324081, -0.00063309323225083558, 0.012220926928530561, -34.0202231361945252
   ), ncol = 6, byrow = TRUE)
   v <- dqpd2(x[, 1], x[, 2], x[, 3], x[, 4], x[, 5], log = TRUE)
-  expect_lt(max(abs(v - x[, 6]) / (1 + abs(x[, 6]))), 1e-13)
+  expect_lt(max(abs(v - x[, 6]) / (1 + abs(x[, 6]))), 2e-15)
+  # The error does not grow with size
+  v <- dqpd2(3000, 3000, 0x1.10c13fd940c76p-1, -0x1.7fe171acf212bp-5, 0x1.632b72c87c6f4p+8, log = TRUE)
+  expect_lt(abs(v + 0.6422810319449187), 2e-15)
   expect_true(all(x[, 3] + x[, 1] * x[, 4] <= 0 | 1 - x[, 3] + (x[, 2] - x[, 1]) * x[, 4] <= 0 |
                     1 + x[, 2] * x[, 4] <= 0))
 })
@@ -370,8 +373,19 @@ test_that("QPD-II tails and quantiles are accurate for a tiny prob and a large r
   expect_equal(qqpd2(0.5, 9, p, 0, r), 0)
 })
 
+test_that("QPD-II log-probabilities are accurate for a prob down to the smallest double", {
+  expect_equal(dqpd2(5, 10, c(2^-1022, 1e-310), 0, 0, log = TRUE), c(-3536.4526635738093, -3563.4774650532590), tolerance = 1e-15)
+  expect_equal(dqpd2(500, 1000, 1e-306, 0, 0, log = TRUE), -351606.05196652111, tolerance = 1e-15)
+  expect_equal(pqpd2(499, 1000, 1e-306, 0, 0), 1)
+  # References: product of the exact factors with 320 bits
+  u <- 2^-1074
+  v <- dqpd2(c(2, 3, 144), c(4, 6, 144), c(u, 1e-310, 13939 * u), c(0, 1e-5, -523 * u), c(2^-1070, 0, 793103 * u), log = TRUE)
+  expect_equal(v, c(-1484.2551710294783, -731.63451289910475, -104677.70396597567), tolerance = 1e-15)
+})
+
 test_that("the warning of the QPD-II functions names invalid and too large parameters", {
   for (f in list(dqpd2, pqpd2)) {
+    expect_warning(f(1, 2, 0.3, 8e307, 8e307), "beyond the range of double precision")
     expect_warning(v <- f(5, 10, 0.3, 1e308, 0), "invalid or beyond the range of double precision")
     expect_true(is.nan(v))
   }
