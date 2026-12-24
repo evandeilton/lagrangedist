@@ -89,18 +89,18 @@
 #' \eqn{r < 0}{r < 0} is replaced by the equivalent parameters
 #' \eqn{(s + r, -r)}{(s + r, -r)}. The terms \eqn{A, A_1, \ldots, M_2}{A, A1, ..., M2}
 #' are computed in extended precision, so that they keep their accuracy next to the
-#' boundary of the parameter space. If \eqn{A}{A}, \eqn{A_1}{A1} or
-#' \eqn{A_2}{A2} is not positive, which requires a negative \eqn{s}{s} in these
-#' parameters, and at \eqn{y = 0}{y = 0} and \eqn{y = n}{y = n}, the same expansion is
-#' applied to the products from their first factors, with \eqn{A + r}{A + r},
-#' \eqn{A_1 + r}{A1 + r} and \eqn{A_2 + r}{A2 + r} in place of the three. The error of
+#' boundary of the parameter space. At \eqn{y = 0}{y = 0} and \eqn{y = n}{y = n}, and
+#' if \eqn{A}{A}, \eqn{A_1}{A1} or \eqn{A_2}{A2} is below \eqn{r}{r}, the same expansion
+#' is applied to the products from their first factors, with \eqn{A + r}{A + r},
+#' \eqn{A_1 + r}{A1 + r} and \eqn{A_2 + r}{A2 + r} in place of the three, because the
+#' remainders contain logarithms that cancel for small factors. The error of
 #' \eqn{\log P(y)}{log P(y)} divided by \eqn{\max(1, |\log P(y)|)}{max(1, |log P(y)|)}
-#' was measured on about 73,000 points with `size` up to 10,000, `prob` down to the
-#' smallest positive double and `s` and `r` over the whole range of double precision:
-#' the maximum was 3.3e-15. It is larger at the boundary of the parameter space:
-#' about 1e-14 within a few rounding units of it, and up to 2.2e-13 where
-#' `size * s` and `r` of opposite signs nearly cancel and are larger than 1e30,
-#' the error growing there with the logarithm of their size. Membership of
+#' was measured on about 440,000 points with `size` up to 10,000, `prob` down to the
+#' smallest positive double and `s` and `r` over the whole range of double precision,
+#' and the maximum was 2.7e-15. The points include factors within a few rounding units
+#' of the boundary of the parameter space, \eqn{A}{A}, \eqn{A_1}{A1} or \eqn{A_2}{A2}
+#' close to 0 or small relative to \eqn{r}{r}, and `size * s` and `r` of opposite signs
+#' that cancel. Membership of
 #' the parameter space is decided by the exact sign of each factor.
 #'
 #' *Tail sums and quantiles.* `pqpd2` adds the probabilities of the side whose

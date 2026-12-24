@@ -8,13 +8,12 @@
 #include <RcppArmadillo.h>
 #include "exact_math.hpp"
 #include "interrupt.hpp"
+#include "lkd_kernel.hpp"
 #include "math_utils.hpp"
 
 namespace lagrangedist {
 namespace qpd2 {
 
-using detail::LinearProdEval;
-using detail::eval_linear_prod;
 using detail::log1m_exp;
 using detail::LogSum;
 using detail::CompensatedSum;
@@ -79,6 +78,19 @@ using detail::DD;
 // x + k v
 inline DD linear_factor(DD x, double k, DD v) noexcept { return detail::dd_add(x, detail::dd_mul(v, DD{k, 0.0})); }
 
+// x + k s + j r with full relative accuracy for integers k and j. The double-double sum has an error of about
+// 2^-103 of the sum T of the absolute terms, below 2^-60 of a value above 2^-40 T; smaller values are summed exactly.
+inline double exact_factor(DD x, double k, double s, double j, double r) noexcept {
+  const DD ks = detail::two_prod(k, s), jr = detail::two_prod(j, r);
+  const double v = detail::dd_add(detail::dd_add(ks, jr), x).h;
+  if (!(std::fabs(v) <= 0x1p-40 * (std::fabs(x.h) + std::fabs(ks.h) + std::fabs(jr.h)))) return v;
+  detail::Expansion e;
+  e.add(ks);
+  e.add(jr);
+  e.add(x);
+  return e.value();
+}
+
 // x m / M for m <= M; the quotient comes first where the product overflows
 inline double share(double x, double m, double M) noexcept {
   const double v = x * m;
@@ -134,15 +146,24 @@ inline double stirling_ratio(double x, double r) noexcept {
   return 0.5 * (std::log(r) - std::log(x)) - detail::kLogSqrt2Pi;
 }
 
+// S(z) + log(z) / 2 for 0 < z < 1, bounded, with S(z) = S(z + 1) + (z + 1/2) log(1 + 1/z) - 1
+inline double stirling_bounded(double z) noexcept {
+  return (z + 0.5) * std::log1p(z) - ((z > 0.0) ? z * std::log(z) : 0.0) - 1.0 + detail::stirling_rem(1.0 + z);
+}
+
 // log{prod_{j=0}^{N-1} (B2 + j r) / (B + j r)} for B - B2 = p1 and M2 = B2 + N r, M = B + N r:
 // {log(B2/B) - log(M2/M)}/2 - E + {S(M2) - S(M)} - {S(B2) - S(B)}, E the deviances of the counts 0 and N
 inline double log_end_product(double N, double p1, double B2, double B, double M2, double M, double r) noexcept {
   const double e = N * (p1 / M);
   const double E = e + deviance_count(N, share(N, M2, M), e)
     + deviance_step(p1, B, p1, M, -e, r) + deviance_step(B2, B, M2, M, e, r);
-  const double h = half_log(-(p1 / B), B2, 1.0, 1.0, 1.0, B) - half_log(-(p1 / M), M2, 1.0, 1.0, 1.0, M) - E;
+  const double hB = half_log(-(p1 / B), B2, 1.0, 1.0, 1.0, B);
+  const double h = hB - half_log(-(p1 / M), M2, 1.0, 1.0, 1.0, M) - E;
   if (r == 0.0) return h;
-  return h + (stirling_ratio(M2, r) - stirling_ratio(M, r)) - (stirling_ratio(B2, r) - stirling_ratio(B, r));
+  const double SM = stirling_ratio(M2, r) - stirling_ratio(M, r);
+  // For B < r the logarithms log(B/r) in S(B2) and S(B) are taken out: their difference is 2 hB
+  if (B < r) return h + hB + SM - (stirling_bounded(B2 / r) - stirling_bounded(B / r));
+  return h + SM - (stirling_ratio(B2, r) - stirling_ratio(B, r));
 }
 
 // Log-PMF of the QPD-II for the equivalent parameters with r >= 0, (s, r) -> (s + r, -r) for r < 0.
@@ -151,11 +172,16 @@ inline double log_end_product(double N, double p1, double B2, double B, double M
 //              + S(n) - S(y) - S(n - y) - G(s) + G(t),
 // E a sum of deviance terms that vanishes at y = n p, S the remainder of Stirling's formula and
 // G(x) = S((p + y x)/r) + S((q + (n - y) x)/r) - S((1 + n x)/r). Every term of -log P is nonnegative
-// for s >= 0. The form needs A, A1, A2 > 0. Elsewhere r > 0, and the products start at j = 1 with the
-// factors B1 = A1 + r, B2 = A2 + r and B = A + r, which are positive in the parameter space:
+// for s >= 0. The form is used for r = 0 and for A, A1, A2 >= r: below r the remainders contain logarithms
+// that cancel. Elsewhere the products start at j = 1 with the factors B1 = A1 + r, B2 = A2 + r and B = A + r,
+// which are positive in the parameter space:
 //   log P(y) = log{p q sqrt(n B1 B2 M^5 / (2 pi y (n - y) (M1 M2 B)^3))} - E'(y)
 //              + S(n) - S(y) - S(n - y) - S(B1/r) - S(B2/r) + S(B/r) + G(t),
-// E' the same deviances with B1, B2, B in place of A1, A2, A. At y = 0 and y = n this start is always used.
+// E' the same deviances with B1, B2, B in place of A1, A2, A. For B < r, with b = B/r, b1 = B1/r, b2 = B2/r,
+//   log P(y) = log{p q b1 b2 / B} + log Gamma(1 + b) - log Gamma(1 + b1) - log Gamma(1 + b2)
+//              + log{n r M / (y (n - y) M1 M2)}/2 - D(y, n M1/M) - D(n - y, n M2/M)
+//              - (1 - b1) log(M1/M) - (1 - b2) log(M2/M) + S(n) - S(y) - S(n - y) + G(t),
+// where the arguments b1 + b2 = 1 + b are below 2. At y = 0 and y = n the products always start at j = 1.
 inline double qpd2_logpmf_scalar(int y, int n, double p, double s, double r,
                                  bool check_full_support = false) noexcept {
   if (n < 1 || !(p > 0.0 && p < 1.0)) return std::numeric_limits<double>::quiet_NaN();
@@ -163,6 +189,7 @@ inline double qpd2_logpmf_scalar(int y, int n, double p, double s, double r,
   if (y < 0 || y > n) return -std::numeric_limits<double>::infinity();
   if (n == 1) return (y == 0) ? std::log1p(-p) : std::log(p);
   // Sums are kept unevaluated, so that factors near the boundary of the parameter space keep their digits
+  const double r0 = r;
   DD sd{s, 0.0}, td = detail::two_sum(s, r);
   if (r < 0.0) { std::swap(sd, td); r = -r; }
   const DD pd{p, 0.0}, qd = detail::two_sum(1.0, -p), one{1.0, 0.0};
@@ -171,18 +198,20 @@ inline double qpd2_logpmf_scalar(int y, int n, double p, double s, double r,
   const DD Ad = linear_factor(one, dn, sd), A1d = linear_factor(pd, dy, sd), A2d = linear_factor(qd, z, sd);
   const double A = Ad.h, A1 = A1d.h, A2 = A2d.h, M = linear_factor(one, dn, td).h;
   const double M1 = linear_factor(pd, dy, td).h, M2 = linear_factor(qd, z, td).h;
-  const bool shift = !(A > 0.0 && A1 > 0.0 && A2 > 0.0);
+  const bool ends = y == 0 || y == n;
+  const bool shift = !(A > 0.0 && A1 > 0.0 && A2 > 0.0) || (r > 0.0 && (A < r || A1 < r || A2 < r));
   double B = A, B1 = A1, B2 = A2;
-  if (shift || y == 0 || y == n) {
-    const DD rd{r, 0.0};
-    B = detail::dd_add(Ad, rd).h;
-    B1 = detail::dd_add(A1d, rd).h;
-    B2 = detail::dd_add(A2d, rd).h;
+  if (shift || ends) {
+    // In the parameters as supplied, r is added once for r >= 0 and k - 1 times for r < 0, k = n, y, n - y
+    const bool up = r0 >= 0.0;
+    B = exact_factor(one, dn, s, up ? 1.0 : dn - 1.0, r0);
+    B1 = exact_factor(pd, dy, s, up ? 1.0 : dy - 1.0, r0);
+    B2 = exact_factor(qd, z, s, up ? 1.0 : z - 1.0, r0);
     // Only outside the parameter space is a factor of the product not positive
     if (!(B > 0.0 && B1 > 0.0 && B2 > 0.0)) return std::isnan(B + B1 + B2) ? detail::kNaN : -detail::kInf;
   }
 
-  if (y == 0 || y == n) {
+  if (ends) {
     // log P(0) = log(1 - p) + sum_{j=1}^{n-1} log{1 - p/(1 + n s + j r)}, whose terms have one sign; P(n) is
     // P(0) for 1 - p
     const double p1 = (y == 0) ? p : q, lc = (y == 0) ? std::log1p(-p) : std::log(p);
@@ -201,6 +230,14 @@ inline double qpd2_logpmf_scalar(int y, int n, double p, double s, double r,
   const double del = ((dy - g.h) - g.l) / M;
   const auto S = [r](double x) { return (r > 0.0) ? stirling_ratio(x, r) : 0.0; };
   const double E = deviance_count(dy, share(dn, M1, M), del) + deviance_count(z, share(dn, M2, M), -del);
+  if (shift && B < r) {
+    const double b = B / r, b1 = B1 / r, b2 = B2 / r;
+    return std::log(p) + std::log(q) - std::log(B) + std::log(b1) + std::log(b2)
+      + std::lgamma(1.0 + b) - std::lgamma(1.0 + b1) - std::lgamma(1.0 + b2)
+      - 0.5 * (std::log(dy * (z / dn)) + std::log(M1 / M) + std::log(M2 / r)) - E
+      - (1.0 - b1) * std::log(M1 / M) - (1.0 - b2) * std::log(M2 / M)
+      - (detail::stirling_rem(dy) + detail::stirling_rem(z) - detail::stirling_rem(dn)) + (S(M1) + S(M2) - S(M));
+  }
   if (shift) {
     // B1 - B M1/M = -r (del - M2/M), and the same with 1 and 2 exchanged for -del
     const double Eb = E + deviance_step(B1, B, M1, M, del - M2 / M, r) + deviance_step(B2, B, M2, M, -del - M1 / M, r);
@@ -218,83 +255,110 @@ inline double qpd2_logpmf_scalar(int y, int n, double p, double s, double r,
            + (S(A1) + S(A2) - S(A)) - (S(M1) + S(M2) - S(M)));
 }
 
-// Scalar log-PMF + exact canonical 1st & 2nd derivatives (Theorem 5(a))
+// Sums over j = 1, ..., m - 1 of 1/f, j/f, 1/f^2, j/f^2 and j^2/f^2 for the factors f = c + k s + j r > 0
+struct FactorSums {
+  double s10 = 0.0, s11 = 0.0, s20 = 0.0, s21 = 0.0, s22 = 0.0;
+  // Adds weight times the terms of the factor f with index j
+  void add(double f, double j, double weight, int order) noexcept {
+    const double v = 1.0 / f, w = j * v;
+    s10 += weight * v;
+    s11 += weight * w;
+    if (order < 2) return;
+    s20 += weight * v * v;
+    s21 += weight * v * w;
+    s22 += weight * w * w;
+  }
+};
+
+// The sums from the smallest factor B = f(1) for r >= 0 or B = f(m - 1) for r < 0, so that every factor
+// B + i |r|, i = 0, ..., N - 1, N = m - 1, is a sum of positive terms with two roundings
+inline FactorSums factor_sums(double B, double r, int m, int order) noexcept {
+  FactorSums s;
+  const int N = m - 1;
+  if (N < 1) return s;
+  const double h = std::fabs(r), dN = static_cast<double>(N);
+  const bool up = r >= 0.0;
+  const auto index = [up, dN](double i) { return up ? i + 1.0 : dN - i; };
+  // Both O(1) forms cost about as much as 32 factors
+  if (N > 32 && h > 0.0 && B <= h * dN) {
+    // With z = B/h, the sums over i >= 1 of 1/(z + i), i/(z + i) and their squares through digamma and
+    // trigamma. For z <= N the differences lose a factor of at most 1/(3/2 - 2 log 2) = 9.
+    const double z = B / h;
+    const double u0 = detail::digamma_cpp(z + dN) - detail::digamma_cpp(z + 1.0), u1 = (dN - 1.0) - z * u0;
+    s.add(B, index(0.0), 1.0, order);
+    s.s10 += u0 / h;
+    s.s11 += (up ? u1 + u0 : dN * u0 - u1) / h;
+    if (order < 2) return s;
+    const double v0 = detail::trigamma_cpp(z + 1.0) - detail::trigamma_cpp(z + dN), v1 = u0 - z * v0;
+    const double v2 = u1 - z * v1;
+    // Divided by h twice, since h^2 can leave the range
+    s.s20 += v0 / h / h;
+    s.s21 += (up ? v1 + v0 : dN * v0 - v1) / h / h;
+    s.s22 += (up ? v2 + 2.0 * v1 + v0 : dN * (dN * v0 - v1) - (dN * v1 - v2)) / h / h;
+    return s;
+  }
+  int i = 0;
+  // Blocks of 2^e factors by the 16-point rule. The pole of the terms is at least 3 half-lengths from the center
+  // of a block, so the error is of order (3 + sqrt(8))^-32 = 3e-25.
+  for (int e = 30; e >= 5 && N > 32; --e) {
+    if (N - i < (1 << e)) continue;
+    const lkd::BlockRule& rule = lkd::block_rule(e);
+    const double len = std::ldexp(1.0, e), mid = i + 0.5 * (len - 1.0);
+    for (int k = 0; k < 16; ++k) {
+      const double x = mid + rule.x[k] * len;
+      s.add(std::fma(x, h, B), index(x), rule.w[k] * len, order);
+    }
+    i += 1 << e;
+  }
+  for (; i < N; ++i) s.add(std::fma(static_cast<double>(i), h, B), index(i), 1.0, order);
+  return s;
+}
+
+// Log-PMF with its gradient and Hessian in (p, s, r). log P is the sum of log p (y >= 1), log(1 - p) (y < n), and
+// the logarithms of the factors p + y s + j r (j < y) and 1 - p + (n - y) s + j r (j < n - y) minus those of
+// 1 + n s + j r (j < n). Each sum of reciprocals has terms of one sign; only the three sums are subtracted.
 inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
                                    int order, bool check_full_support = true) noexcept {
   QPD2Deriv out{};
   out.valid = false;
   out.ll = -std::numeric_limits<double>::infinity();
 
-  if (n < 1 || y < 0 || y > n || p <= 0.0 || p >= 1.0) return out;
+  if (n < 1 || y < 0 || y > n || !(p > 0.0 && p < 1.0)) return out;
   if (check_full_support && !check_qpd2_full_domain(n, p, s, r)) return out;
 
-  const double q = 1.0 - p;
-  const double dn = static_cast<double>(n);
-  const double dy = static_cast<double>(y);
-  const int nmy = n - y;
-  const double dnmy = static_cast<double>(nmy);
+  const DD pd{p, 0.0}, qd = detail::two_sum(1.0, -p), one{1.0, 0.0};
+  const double q = qd.h, dn = static_cast<double>(n), dy = static_cast<double>(y), z = dn - dy;
 
   const double ll = qpd2_logpmf_scalar(y, n, p, s, r, false);
   double dp = 0.0, ds = 0.0, dr = 0.0;
   double dpp = 0.0, dps = 0.0, dpr = 0.0, dss = 0.0, dsr = 0.0, drr = 0.0;
 
-  if (y >= 1) {
-    if (order >= 1) dp += 1.0 / p;
-    if (order >= 2) dpp -= 1.0 / (p * p);
-  }
-  if (y <= n - 1) {
-    if (order >= 1) dp -= 1.0 / q;
-    if (order >= 2) dpp -= 1.0 / (q * q);
-  }
-
-  if (y >= 2) {
-    LinearProdEval e1 = eval_linear_prod(p + dy * s, r, y, order);
-    if (!e1.valid) return out;
-    if (order >= 1) {
-      dp += e1.s10;
-      ds += dy * e1.s10;
-      dr += e1.s11;
+  if (order >= 1) {
+    if (y >= 1) { dp += 1.0 / p; dpp -= 1.0 / p / p; }
+    if (y < n) { dp -= 1.0 / q; dpp -= 1.0 / q / q; }
+    // Adds sign times the derivatives of sum_j log(c + k s + j r), dc = dc/dp
+    const auto add = [&](DD c, int m, double k, double dc, double sign) {
+      if (m < 2) return true;
+      const double B = exact_factor(c, k, s, (r >= 0.0) ? 1.0 : k - 1.0, r);
+      if (!(B > 0.0)) return false;
+      const FactorSums f = factor_sums(B, r, m, order);
+      ds += sign * k * f.s10;
+      dr += sign * f.s11;
       if (order >= 2) {
-        dpp -= e1.s20;
-        dps -= dy * e1.s20;
-        dpr -= e1.s21;
-        dss -= dy * dy * e1.s20;
-        dsr -= dy * e1.s21;
-        drr -= e1.s22;
+        dss -= sign * k * k * f.s20;
+        dsr -= sign * k * f.s21;
+        drr -= sign * f.s22;
       }
-    }
-  }
-
-  if (nmy >= 2) {
-    LinearProdEval e2 = eval_linear_prod(q + dnmy * s, r, nmy, order);
-    if (!e2.valid) return out;
-    if (order >= 1) {
-      dp -= e2.s10;
-      ds += dnmy * e2.s10;
-      dr += e2.s11;
+      if (dc == 0.0) return true;
+      dp += dc * f.s10;
       if (order >= 2) {
-        dpp -= e2.s20;
-        dps += dnmy * e2.s20;
-        dpr += e2.s21;
-        dss -= dnmy * dnmy * e2.s20;
-        dsr -= dnmy * e2.s21;
-        drr -= e2.s22;
+        dpp -= f.s20;
+        dps -= dc * k * f.s20;
+        dpr -= dc * f.s21;
       }
-    }
-  }
-
-  if (n >= 2) {
-    LinearProdEval e3 = eval_linear_prod(1.0 + dn * s, r, n, order);
-    if (!e3.valid) return out;
-    if (order >= 1) {
-      ds -= dn * e3.s10;
-      dr -= e3.s11;
-      if (order >= 2) {
-        dss += dn * dn * e3.s20;
-        dsr += dn * e3.s21;
-        drr += e3.s22;
-      }
-    }
+      return true;
+    };
+    if (!add(pd, y, dy, 1.0, 1.0) || !add(qd, n - y, z, -1.0, 1.0) || !add(one, n, dn, 0.0, -1.0)) return out;
   }
 
   out.valid = true;

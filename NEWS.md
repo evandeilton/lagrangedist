@@ -16,4 +16,7 @@
 * Derivatives of the truncated form stay accurate next to a change of the support.
 * `dqbd2()` and `dqpd2()` keep their relative accuracy for every `prob`, and
   while `size * s`, `size * r` and their sum are below the largest double.
+* `dqbd2()`, `dqpd2()` and the QPD-II derivatives of the C++ interface keep their
+  accuracy next to the boundary of the parameter space and where `size * s + r` is
+  close to 0.
 * `lkd_is_truncated()` compares `phi` with its minimum exactly for every `beta`.

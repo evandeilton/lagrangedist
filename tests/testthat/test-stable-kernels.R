@@ -404,3 +404,43 @@ test_that("the regime is decided by phi < phi_min(beta) where b underflows", {
   expect_true(all(is.nan(v)))
   expect_equal(dlkd(0:5, 3, 1, tiny, truncate = TRUE), dpois(0:5, 3), tolerance = 1e-14)
 })
+
+test_that("QPD-II log-probabilities are accurate where the first factors or size * s + r are close to 0", {
+  # References: product of the exact factors with 320 bits
+  prob <- c(0x1.53ff94408f69cp-2, 0x1.f7ebc814bce82p-2, 0x1.7e27d282f8146p-1, 0x1.6791b5659ac31p-1)
+  s <- c(-0x1.53ff94408f699p-2, 0x1.aee1p+952, -0x1.20a95fbbae06ap+868, -0x1.fc6ac8d37c5d4p+956)
+  r <- c(0x1.03fdaf83f4205p+0, -0x1.aee1p+953, 0x1.b0fe0f998509fp+869, 0x1.7d50169e9d45fp+958)
+  ref <- c(-1.1179704779603118, -0.69339619643144809, -1.6644843598429580, -1.5650317815969544)
+  expect_lt(max(abs(dqpd2(1, c(3, 2, 3, 3), prob, s, r, log = TRUE) - ref)), 3e-15)
+})
+
+test_that("QPD-II is a law with mean size * prob where 1 + size * s is 0", {
+  # Reference: product of the exact factors; the sum and the mean are exact identities
+  expect_equal(dqpd2(6, 12, 0.5, -1 / 12, 0.6, log = TRUE), -1.97408102602200966, tolerance = 1e-14)
+  p <- dqpd2(0:12, 12, 0.5, -1 / 12, 0.6)
+  expect_equal(sum(p), 1, tolerance = 1e-14)
+  expect_equal(sum(0:12 * p), 6, tolerance = 1e-14)
+})
+
+test_that("QPD-II derivatives are accurate next to the boundary of the parameter space", {
+  # References: exact factors, sums of reciprocals with 240 bits
+  f <- lagrangedist:::qpd2_deriv_test_cpp
+  d <- f(2L, 2L, 0x1.5c504b1d9f6cap-32, -0x1.09cdd191a92c2p+4, 0x1.09cdd191c43f8p+5)
+  ref <- c(4061815992.5144671, 1810289741.9149646, 905144870.95748232)
+  expect_lt(max(abs(d$grad / ref - 1)), 1e-14)
+  h <- c(-10783859802589417050, -1638574478461854135.4, -819287239230927067.68,
+         -3277148956923708266.7, -1638574478461854133.4, -819287239230927066.68)
+  expect_lt(max(abs(d$hess[c(1, 4, 7, 5, 8, 9)] / h - 1)), 1e-14)
+  # The only denominator is 1 + size * s + r = 1, with terms of order 1e287
+  d <- f(1L, 2L, 0x1.f7ebc814bce82p-2, 0x1.aee1p+952, -0x1.aee1p+953)
+  expect_true(d$valid)
+  expect_equal(d$grad, c(0.063132736722091500, -2, -1), tolerance = 1e-13)
+})
+
+test_that("QPD-II derivatives are finite for prob and r below the square root of the smallest double", {
+  d <- lagrangedist:::qpd2_deriv_test_cpp(34L, 40L, 300 * 2^-513, 0, 2^-513)
+  ref <- c(-2.4477142269005977e305, -8.0505769644161712e306, -3.8897695242343675e306, -8.5336877481496305e307)
+  expect_lt(max(abs(d$hess[c(1, 4, 7, 9)] / ref - 1)), 1e-13)
+  # The derivative in s twice is above the largest double
+  expect_identical(d$hess[2, 2], -Inf)
+})
