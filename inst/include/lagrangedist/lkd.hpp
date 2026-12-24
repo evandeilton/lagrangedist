@@ -84,6 +84,9 @@ constexpr int kMaxCount = std::numeric_limits<int>::max() - 1;
 // remainder would not change a double-precision sum
 constexpr double kLogNegl = 39.0;
 
+// Work bound on one sum of score terms (tens of seconds), which can be interrupted
+constexpr int kMaxTerms = 200000000;
+
 // Range-checked conversion of a non-negative double to int; kMaxCount means "kMaxCount or more"
 inline int to_count(double v) noexcept {
   return (v < static_cast<double>(kMaxCount)) ? static_cast<int>(v) : kMaxCount;
@@ -355,6 +358,11 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   Law law(mu, phi, beta, true, t_cap, false);
   const bool blocks = order <= 0 && law.xm < kInf && law.xm >= 4096.0;
   if (blocks) law = Law(mu, phi, beta, true, t_cap);
+  // The pass ends without a value if the counts above kMaxCount are not negligible
+  if (!blocks && law.xm > kMaxCount && law.xm < kInf) {
+    const Law full(mu, phi, beta, true, t_cap);
+    if (!(full.log_upper(kMaxCount) <= -kLogNegl)) law.log_z = std::numeric_limits<double>::quiet_NaN();
+  }
   if (std::isnan(law.log_z)) {
     out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
     return out;
@@ -436,7 +444,9 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
       cg[5] = (1.0 - q) * (cg[5] + q * d2 * d2);
     }
     if (tail_negligible(x, d.ll, ll_prev, lp_max, a, b, beta)) break;
-    if (x == kMaxCount || x - x0 >= LAGRANGEDIST_MAX_TERMS || detail::interrupted(1)) {
+    // A score term needs up to x - 1 factors
+    const unsigned work = 1u + detail::linear_prod_steps(a + b * x, beta, x);
+    if (x == kMaxCount || x - x0 >= kMaxTerms || detail::interrupted(work)) {
       out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
       return out;
     }
@@ -520,7 +530,7 @@ inline bool valid_prob(double p, bool log_p) noexcept {
 inline double end_quantile(const Law& law, double p, bool lower_tail, bool log_p, bool truncate) noexcept {
   const bool zero = log_p ? p == -kInf : p == 0.0;
   if (law.k.degenerate || zero == lower_tail) return 0.0;
-  return truncate ? law.xm : kInf;
+  return truncate ? law.end_up() : kInf;
 }
 
 // Quantile of a distribution function cdf(v) = P(Y <= v) or P(Y > v) built on the law, for 0 < P < 1.
@@ -549,10 +559,10 @@ inline double law_quantile(const Law& law, double p, bool lower_tail, bool log_p
     }
     step = 1.0;
   }
-  return detail::quantile_by_bisection(p, lower_tail, log_p, start, step, law.xm, cdf);
+  return detail::quantile_by_bisection(p, lower_tail, log_p, start, step, law.end_up(), cdf);
 }
 
-// Quantile inf{x >= 0 : F(x) >= p}, with F as computed by lkd_cdf_scalar on the same scale
+// Quantile min{x >= 0 : F(x) >= p} over the integers held by a double, with F as computed by lkd_cdf_scalar on the same scale
 inline double law_quantile(const Law& law, double p, bool lower_tail, bool log_p, bool truncate) {
   if (std::isnan(law.log_z)) return kNaN;
   if (law.k.degenerate || detail::is_end_prob(p, log_p)) return end_quantile(law, p, lower_tail, log_p, truncate);

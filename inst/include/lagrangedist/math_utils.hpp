@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <utility>
 #include <vector>
+#include "interrupt.hpp"
 
 namespace lagrangedist {
 namespace detail {
@@ -217,6 +218,18 @@ struct LinearProdEval {
   double s20, s21, s22;
 };
 
+// TRUE when the derivative sums below have a closed form through digamma and trigamma
+inline bool linear_prod_closed(double A, double step, int k) noexcept {
+  if (step == 0.0 || k <= 1) return true;
+  const double z = A / step;
+  return step > 0.0 && k > 32 && z > -0.999999 && z < 10.0 * k;
+}
+
+// Factors visited by eval_linear_prod with order >= 1
+inline unsigned linear_prod_steps(double A, double step, int k) noexcept {
+  return linear_prod_closed(A, step, k) ? 0u : static_cast<unsigned>(k - 1);
+}
+
 inline LinearProdEval eval_linear_prod(double A, double step, int k, int order) noexcept {
   LinearProdEval out{true, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
   if (k <= 1) return out;
@@ -292,7 +305,7 @@ inline LinearProdEval eval_linear_prod(double A, double step, int k, int order) 
   for (int j = 1; j < k; ++j) {
     const double dj = static_cast<double>(j);
     const double term = A + dj * step;
-    if (term <= 0.0) {
+    if (term <= 0.0 || ((j & 0xFFFFF) == 0 && interrupted(65536u))) {
       out.valid = false;
       return out;
     }

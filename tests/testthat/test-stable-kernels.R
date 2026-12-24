@@ -215,25 +215,100 @@ test_that("the support end is exact up to 2^53", {
   expect_identical(vapply(mu, end, 0, phi = (1 - e)^2, beta = 0), mu * 2^20 - 1)
 })
 
-test_that("tails and moments of truncated laws above 2^53 are accurate", {
-  # Direct sums over all counts within 11 standard deviations; sd = 60, 40, 40 spacings of doubles
-  x <- list(
-    list(0x1.3b2c47bff831ep+55, 0x1.6d8379df15736p-38, 0, 0x1.3b2c47bff826ap+55, -6.60430856985328207, 230400),
-    list(0x1.125fbee250669p+53, 0x1.7536940da7da0p-41, 0x1.999999999999ap-2, 0x1.125fbee2505f1p+53,
-         -6.58728879186406115, 6400),
-    list(0x1.3b2c47bff831ep+55, 0x1.44e6a53813113p-39, -1.5, 0x1.3b2c47bff82a6p+55, -6.60260147230951493, 102400)
-  )
-  for (v in x) {
-    expect_lt(rel_error(plkd(v[[4]], v[[1]], v[[2]], v[[3]], log.p = TRUE, truncate = TRUE), v[[5]]), 1e-9)
-    expect_lt(rel_error(lagrangedist:::lkd_law_test_cpp(1, v[[1]], v[[2]], v[[3]])$var, v[[6]]), 1e-9)
+test_that("sums over counts above and just below 2^53 are accurate", {
+  # mu, phi, beta, count, log P, log F, log(1 - F): sums of all probabilities with 100 digits or more
+  x <- matrix(c(
+    0x1.dbf521bd5a3bep+68, 0x1.0f026496871d4p-40, -0x1.50c5576137a64p+78, 0x1.dbf521bd5a3bdp+68,
+    -16.8901884683091446, -5.40453767942765317, -0.00450627057869265428,
+    0x1.3a13dfbddb117p+59, 0x1.25f08c8be450cp-34, -0x1.0b140e6fc225cp+59, 0x1.3a13dfbddb01cp+59,
+    -15.9813676703385674, -7.8258096098561829, -0.0003993749216391441,
+    0x1.c538f66cbfd61p+56, 0x1.308e34a2e16cdp-44, 0, 0x1.c538f66cbfd53p+56,
+    -8.35835426085654554, -4.82116391309654357, -0.00809003986533932823,
+    0x1.ffffffffffe70p+52, 0x1.20000000000e1p-44, 0, 0x1.fffffffffffc4p+52,
+    -104.444224422394626, -5.39528771686444322e-46, -104.233388350157298,
+    0x1.ffffffffff254p+52, 0x1.5f90000000963p-37, -0x1.ff973cafa8000p+51, 0x1.ffffffffff1f0p+52,
+    -6.81929063066052521, -1.10052083354236219, -0.404512199889152324,
+    0x1.ffffffffffed4p+52, 0x1.20000000000a9p-44, -0x1.8000000000000p+0, 0x1.000000000000ap+53,
+    -92.9858903113684931, -5.52817086152517021e-41, -92.6961318183880678,
+    0x1.fffffffffd120p+52, 0x1.e848000002cb4p-34, 0x1.999999999999ap-2, 0x1.0000000000001p+53,
+    -79.850701952806304, -1.72359825252911524e-33, -75.4408939558939124,
+    0x1.fffffffffd120p+52, 0x1.e848000002cb4p-34, -0x1.2309ce5400000p+43, 0x1.ffffffffffffep+52,
+    -91.6889141450580922, -9.75335938240661684e-39, -87.5232068490607418,
+    0x1.ffffffffff704p+52, 0x1.388000000057cp-38, -0x1.2309ce5400000p+43, 0x1.000000000000ap+53,
+    -84.124203857369352, -3.81548957079439758e-36, -81.5539943634203155
+  ), ncol = 7, byrow = TRUE)
+  for (i in seq_len(nrow(x))) {
+    f <- function(fun, ...) fun(x[i, 4], x[i, 1], x[i, 2], x[i, 3], truncate = TRUE, ...)
+    v <- c(f(dlkd, log = TRUE), f(plkd, log.p = TRUE), f(plkd, lower.tail = FALSE, log.p = TRUE))
+    expect_lt(max(abs(v - x[i, 5:7]) / (1 + abs(x[i, 5:7]))), 1e-14)
   }
+  # Mean and variance at 1.2e23 with a standard deviation of 33 counts
+  m <- lagrangedist:::lkd_law_test_cpp(1, 0x1.9e4592ad18bfep+76, 0x1.4ba6202005b4fp-67, -0x1.79e08d42e65b3p+31)
+  expect_lt(rel_error(c(m$mean, m$var), c(122271444898764497616896, 1073.38115685410279)), 1e-14)
 })
 
-test_that("the score of a truncated law with too many counts stops with NaN", {
-  t <- seconds(a <- lagrangedist:::lkd_deriv_test_cpp(0L, 50, 1e6 * (1 - 1e-9), 1 - 1e-6, truncate = TRUE))
-  expect_false(a$valid)
-  expect_true(is.nan(a$ll))
-  expect_lt(t, 10)
+test_that("both tails keep their digits when the mean is 9e220", {
+  f <- function(...) plkd(0x1.f409eb8f5c167p+733, 0x1.f409eb8f5c15dp+733, 0x1.b923edec3e276p+633, -0x1.96a522a1aa920p+633, log.p = TRUE, ...)
+  # The same sums with 700 digits; the standard deviation is 7.3 spacings of doubles
+  expect_lt(rel_error(c(f(), f(lower.tail = FALSE)), c(-0.0904650446198379948, -2.44768329890047909)), 1e-13)
+})
+
+test_that("quantiles reach p when the end of the support is between two doubles", {
+  # The last count is 3386 above the mean, and consecutive doubles are 16384 apart
+  m <- 142606988852545929216
+  up <- 142606988852545945600
+  f <- function(fun, ...) fun(..., m, 1.6726573235647299e-14, -3.4076895081680083e+20, truncate = TRUE)
+  expect_identical(f(qlkd, c(0.3, 1 - 1e-6, 1)), c(m, up, up))
+  expect_identical(f(qlkd, c(0.7, 1e-6, 0), lower.tail = FALSE), c(m, up, up))
+  expect_identical(f(plkd, up), 1)
+  expect_equal(f(plkd, m), 0.35281, tolerance = 1e-4)
+})
+
+test_that("a law above 2^105 whose sum is not resolved gives NaN with a warning", {
+  m <- 0x1.11b0ec57e649ap+166
+  phi <- 0x1.c06a5ec5433c6p+48
+  beta <- -0x1.bae6b67a75622p+157
+  f <- function(fun, q, ...) fun(q, m, phi, beta, truncate = TRUE, ...)
+  expect_warning(p <- f(plkd, m), "NaN")
+  expect_warning(q <- f(qlkd, 0.5), "NaN")
+  expect_warning(r <- f(rlkd, 1), "NA")
+  expect_true(is.nan(p) && is.nan(q) && is.na(r))
+  expect_true(is.nan(lagrangedist:::lkd_deriv_test_cpp(5L, m, phi, beta, truncate = TRUE)$ll))
+})
+
+test_that("a support that ends above 2^53 does not matter when the mass is below it", {
+  # Two counts, their log-probabilities and log upper tails, mean and variance
+  check <- function(mu, phi, beta, y, lp, up, m, v) {
+    law <- lagrangedist:::lkd_law_test_cpp(1, mu, phi, beta)
+    expect_gt(law$support.end, 2^53)
+    expect_lt(rel_error(dlkd(y, mu, phi, beta, log = TRUE, truncate = TRUE), lp), 1e-14)
+    expect_lt(rel_error(plkd(y, mu, phi, beta, lower.tail = FALSE, log.p = TRUE, truncate = TRUE), up), 1e-14)
+    expect_lt(rel_error(c(law$mean, law$var), c(m, v)), 1e-14)
+  }
+  check(5, 1 - 2^-52, 0, c(3, 40), c(-1.9634457319257539, -50.9431232173934068),
+        c(-0.30792003929888535, -52.9209248181904515), 5, 5)
+  check(20, 2 * (1 - 2^-52), 0.5, c(7, 300), c(-5.3183176623814302, -152.155074805553249),
+        c(-0.00962481552066600069, -152.029133168508485), 20, 40)
+})
+
+test_that("the score of a long truncated support can be interrupted", {
+  skip_on_cran()
+  # Every term needs a sum over all smaller counts: without interrupts this takes minutes
+  t <- seconds(r <- tryCatch({
+    setTimeLimit(elapsed = 0.5, transient = TRUE)
+    lagrangedist:::lkd_deriv_test_cpp(0L, 1e-3, 93, -1e8, truncate = TRUE)
+    "completed"
+  }, interrupt = function(e) "stopped", error = function(e) "stopped"))
+  setTimeLimit()
+  expect_identical(r, "stopped")
+  expect_lt(t, 3)
+})
+
+test_that("the score of a truncated law is summed over 8e6 counts", {
+  skip_on_cran()
+  s <- lagrangedist:::lkd_deriv_test_cpp(5L, 1e3, 1e5 * (1 - 1e-6), 1 - 1e-5, truncate = TRUE)
+  expect_true(s$valid)
+  expect_lt(rel_error(s$ll, -6.3090153019815), 1e-12)
 })
 
 test_that("the QPD-II parameter space is decided without rounding error", {

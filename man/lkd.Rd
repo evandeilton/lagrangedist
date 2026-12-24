@@ -269,8 +269,7 @@ The comparison is made in exact arithmetic on the supplied values, without a
 tolerance; at equality the mass at \eqn{m}{m} is zero, and \eqn{m}{m} is
 outside the support. The right side increases with \eqn{m}{m}, so
 \eqn{x_{\max}}{x_max} is found by bisection. It is exact up to
-\eqn{2^{53}}{2^53}; above, it is the rounded solution of the equation, and at least
-\eqn{\lfloor \mu \rfloor}{floor(mu)}. With \code{truncate = TRUE} the probabilities are divided by
+\eqn{2^{105}}{2^105}, and above within 2^-104 of its value. With \code{truncate = TRUE} the probabilities are divided by
 their sum. They are continuous in the parameters, but change quickly where a
 count enters the support if \eqn{\phi}{phi} is small.
 
@@ -289,8 +288,7 @@ number of evaluations therefore grows slowly with the length of the range: it
 was about 1,200 for a support of 1.9e10 counts. In 6,012 comparisons with
 sums in high-precision arithmetic, with means up to 3e6 and
 \eqn{\phi/\phi_{\min}}{phi/phi_min} from 1e-4 to 1e16, the largest error of a
-log-probability was 1.9e-15 times one plus its absolute value, and it was 4e-16
-in 1,120 comparisons with \eqn{\beta}{beta} from -1e10 to -1e300. When one count
+log-probability was 1.9e-15 times one plus its absolute value. When one count
 of a truncated law has probability above 1/2, its logarithm is
 \eqn{-\log(1 + r)}{-log(1 + r)}, with \eqn{r}{r} the sum of the other
 probabilities relative to it, and is accurate also when it is close to 0.
@@ -303,22 +301,29 @@ probabilities relative to it, and is accurate also when it is close to 0.
 0 or 1. As in base R, \code{plkd} uses \code{floor(q + 1e-7)}, so that a value just below an
 integer, such as \code{2.9999999999}, is treated as that integer.
 
-\emph{Limits.} Counts are handled in double precision. Above \eqn{2^{53}}{2^53},
-where consecutive integers are not representable, a tail probability is that of
-a rounded count, and a truncated law can be normalized only if its standard
-deviation spans several doubles at the mean. For 2,000 laws with means from 2^53 to
-2^140 and \eqn{\beta}{beta} from -3 to 0.6, the absolute error of
-\eqn{\log P(y)}{log P(y)} was at most 6e-11 for standard deviations of up to 100
-spacings of doubles, 5e-12 from 100 to 1,000, 1e-12 from 1,000 to 10,000 and 1e-13
-beyond; below 12 spacings the result can be \code{NaN}, and below 2 it always was.
+\emph{Limits.} A sum is returned only when every term is evaluated at an exact count,
+or at an exact node of a block over which the summand varies slowly; otherwise the
+result is \code{NaN} with a warning. Counts inside the sums are pairs of doubles, exact up
+to \eqn{2^{105}}{2^105} (about 4e31), also where consecutive integers are not doubles.
+For 20,000 laws with means from \eqn{2^{40}}{2^40} to \eqn{2^{70}}{2^70},
+\eqn{\beta}{beta} from -1e18 to 0.99 and standard deviations from 0.1 to 1e9 times
+the spacing of doubles at the mean, none was \code{NaN} and the largest error of
+\eqn{\log P(y)}{log P(y)} and of both log tails was 3.3e-15 times one plus the
+absolute value. For \eqn{\beta}{beta} within 1e-12 of 1 the error reaches about 1.2e-14 on
+the same scale. When the mean, the count or the end of the support is above
+\eqn{2^{105}}{2^105}, the result can be \code{NaN} with a warning, also if the standard deviation
+is many spacings of doubles; the values returned there had errors up to 8.1e-15 for
+2,500 laws with means from \eqn{2^{90}}{2^90} to \eqn{2^{200}}{2^200} and
+\eqn{\beta}{beta} from -3e8 to 0.99. A count \code{x} or \code{q} above
+\eqn{2^{53}}{2^53} is the double supplied, so an integer that is not a double is
+rounded before the call.
 
 The result is \code{NaN} with a warning when the parameters are invalid, when
 \eqn{\mu \sqrt{(1 - \beta)/\phi}}{mu sqrt((1 - beta)/phi)} overflows
 (\eqn{\mu}{mu} above 1e154 with a small \eqn{\phi}{phi}, for example), the law
 is truncated or a distribution function is requested, and the count is not outside
-the support, or when a sum cannot be resolved, because the standard deviation is too
-small for the spacing of doubles or because 5e6 evaluations do not bring its
-bound below the limit. Long computations can be interrupted. \code{rlkd} returns integers, and \code{NA}
+the support, or when 5e6 evaluations do not bring the bound of a sum below its
+limit. Long computations can be interrupted. \code{rlkd} returns integers, and \code{NA}
 with a warning for a draw above \code{.Machine$integer.max}.
 }
 

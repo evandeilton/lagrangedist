@@ -55,12 +55,16 @@ inline DD dd_mul(DD a, DD b) noexcept {
   return quick_two_sum(p.h, p.l + (a.h * b.l + a.l * b.h));
 }
 inline DD dd_neg(DD a) noexcept { return {-a.h, -a.l}; }
+// v + x, and the double nearest to v - x
+inline DD dd_shift(DD v, double x) noexcept { return dd_add(v, DD{x, 0.0}); }
+inline double dd_minus(DD v, double x) noexcept { const DD d = two_sum(v.h, -x); return d.h + (d.l + v.l); }
+inline bool dd_less(DD a, DD b) noexcept { return a.h < b.h || (a.h == b.h && a.l < b.l); }
 
-// Exact sum of doubles, stored as non-overlapping components of increasing magnitude. 160 components
-// hold every product formed in this package (at most 132).
+// Exact sum of doubles, stored as non-overlapping components of increasing magnitude. 512 components
+// hold every product formed in this package (at most 396).
 struct Expansion {
   int n = 0;
-  double c[160];
+  double c[512];
 
   void add(double b) noexcept {
     int m = 0;

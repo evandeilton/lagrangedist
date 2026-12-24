@@ -2,7 +2,7 @@
 #define LAGRANGEDIST_INTERRUPT_HPP
 
 #include <atomic>
-#include <Rcpp.h>
+#include <RcppArmadillo.h>
 
 namespace lagrangedist {
 namespace detail {

@@ -49,7 +49,7 @@ struct BlockRules {
   BlockRules() { for (int m = 5; m <= 30; ++m) rule[m] = make_block_rule(m); }
 };
 
-// Rule for blocks of 2^m points, m >= 5; beyond m = 30 the scaled rule no longer changes in double
+// Rule for blocks of 2^m points, m >= 5; beyond m = 30 the scaled rule is constant in double
 // precision (k^2 / 4^m < 2.1e-16)
 inline const BlockRule& block_rule(int m) {
   static const BlockRules rules;
@@ -136,11 +136,12 @@ struct Kernel {
   // Returns G 2^e with an exact sign, or NaN if the scaling that keeps the products in range loses bits.
   // A tie at beta = 0 is resolved by the first-order term in |beta|, which would underflow: A(y) < 0,
   // A(y) + beta > 0 for y = 2 and < 0 for y >= 3.
-  double g_sign(double y, int sh, int& e, bool& tie) const noexcept {
+  double g_sign(DD y2, int sh, int& e, bool& tie) const noexcept {
+    const double y = y2.h, yl = y2.l;
     const DD t = detail::two_sum(y, -mu);
     tie = false;
     e = 0;
-    if (phi == 1.0 && abi > 0.0 && abi < 0x1p-300 && mu < 0x1p-300) return g_sign_small(y, sh, e);
+    if (phi == 1.0 && abi > 0.0 && abi < 0x1p-300 && mu < 0x1p-300) return g_sign_small(y2, sh, e);
     const bool tiny = abi > 0.0 && abi < 0x1p-800;
     // G is homogeneous of degree 2 in (y, mu, sh |bi|) and of degree 1 in (phi, c)
     const int top = std::ilogb(std::max(std::max(std::max(y, mu), 1.0), sh ? abi : 0.0));
@@ -150,21 +151,28 @@ struct Kernel {
     const int g = (c.h > 0x1p200) ? std::ilogb(c.h) - 199 : 0;
     const double f = std::ldexp(1.0, sc), yf = y * f, tl = t.l * f, bf = sh ? abi * f : 0.0;
     const double fg = std::ldexp(1.0, -g), ph = phi * fg;
-    if (sc < 0 && (tl / f != t.l || (!tiny && sh && bf / f != abi))) return kNaN;
+    if (sc < 0 && (tl / f != t.l || yl * f / f != yl || (!tiny && sh && bf / f != abi))) return kNaN;
     if (g > 0 && (ph / fg != phi || c.l * fg / fg != c.l)) return kNaN;
     e = 2 * sc - g;
     Expansion X, T, X2, F, T2, Ce, G;
     T.add(tl);
+    if (yl != 0.0) T.add(yl * f);
     T.add(t.h * f);
     F.add(ph);
     if (tiny) {
-      X2.add(detail::two_prod(yf, yf));
+      X.add(yl * f);
+      X.add(yf);
+      X2.add_product(X, X);
       G.add_product(X2, F);
       G.add_product(T, T, -1.0);
       const double g0 = G.value();
       if (g0 != 0.0) return g0;
       tie = true;
       return (sh == 1 && y == 2.0) ? 1.0 : -1.0;
+    }
+    if (yl != 0.0) {
+      X.add(detail::two_prod(C.l, yl * f));
+      X.add(detail::two_prod(C.h, yl * f));
     }
     X.add(detail::two_prod(C.l, yf));
     X.add(detail::two_prod(C.h, yf));
@@ -182,13 +190,13 @@ struct Kernel {
   // largest product of its order for y <= 2^53, and the next order is below 2^-190 of it. For larger y a
   // zero of order 1 needs t y near 2 mu, where a nonzero term is at least min(2^-106 t y, 2 t) y and
   // the next order is about 3 mu^2.
-  double g_sign_small(double y, int sh, int& sc) const noexcept {
+  double g_sign_small(DD y, int sh, int& sc) const noexcept {
     int e = -std::ilogb(std::max(mu, abi));
     e += e % 2;
     const double u = std::ldexp(mu, e), t = std::ldexp(abi, e), s = (bi > 0.0) ? 1.0 : -1.0;
     Expansion Y, U, V, P, YV, D, G;
     Y.add(y); U.add(u); V.add(t); // first order: y {2 u - t (y - 2 sh)}
-    const DD y2 = detail::two_sum(y, -2.0 * sh), y1 = detail::two_sum(y, -1.0 * sh);
+    const DD y2 = detail::dd_shift(y, -2.0 * sh), y1 = detail::dd_shift(y, -1.0 * sh);
     D.add(detail::two_prod(t, -y2.l));
     D.add(detail::two_prod(t, -y2.h));
     D.add(2.0 * u);
@@ -219,18 +227,21 @@ struct Kernel {
   // X - W (y - mu) is formed in double-double (error below 2^-98 X); where it cancels below 2^-30 X it
   // is replaced by G / {phi (X + W (y - mu))}, whose numerator is exact. `lg` receives its logarithm.
   // Above 1e60, y, mu and |bi| are multiplied by a power of 2 to keep the products in range.
-  double near(double y, int sh, double* lg = nullptr) const noexcept {
+  // y is an unevaluated sum of two doubles, so that the nodes of a block and counts above 2^53 are exact.
+  double near(DD y2, int sh, double* lg = nullptr) const noexcept {
+    const double y = y2.h;
     const int sf = (y <= 1e60 && mu <= 1e60) ? 0 : 199 - excess_exponent(y);
     const double f = (sf == 0) ? 1.0 : std::ldexp(1.0, sf);
-    DD X = detail::dd_mul(C, DD{y * f, 0.0});
+    DD X = detail::dd_mul(C, DD{y * f, y2.l * f});
     if (sh) X = detail::dd_add(X, DD{abi * f, 0.0});
-    const DD t = detail::two_sum(y * f, -mu * f);
+    DD t = detail::two_sum(y * f, -mu * f);
+    if (y2.l != 0.0) t = detail::dd_add(t, DD{y2.l * f, 0.0});
     const DD v = detail::dd_add(X, detail::dd_neg(detail::dd_mul(W, t)));
     double val;
-    if (y > mu && std::fabs(v.h) < 0x1p-30 * X.h) {
+    if (t.h > 0.0 && std::fabs(v.h) < 0x1p-30 * X.h) {
       int e;
       bool tie;
-      const double G = g_sign(y, sh, e, tie), D = X.h + W.h * t.h;
+      const double G = g_sign(y2, sh, e, tie), D = X.h + W.h * t.h;
       double lval;
       if (tie && sh == 0) {
         val = -abi * y / (2.0 * K);
@@ -242,9 +253,22 @@ struct Kernel {
         val = bi * bi / (D * K);
         lval = 2.0 * std::log(abi) - std::log(D) - std::log(K);
       } else {
-        const double den = phi * D * K, h = (den < kInf) ? G / den : G / D / phi / K;
-        val = std::ldexp(h, sf - e);
-        lval = (h > 0.0) ? std::log(h) + (sf - e) * kLn2 : kNaN;
+        const double den = phi * D * K;
+        double h = G / den;
+        int eh = sf - e;
+        if (!(den < 1e290 && std::fabs(h) > 1e-290)) {
+          // The quotient is formed from the significands, with the exponents apart
+          const double v[3] = {phi, D, K};
+          h = G;
+          for (const double x : v) {
+            int ex, eg;
+            const double mx = std::frexp(x, &ex);
+            h = std::frexp(h / mx, &eg);
+            eh += eg - ex;
+          }
+        }
+        val = std::ldexp(h, eh);
+        lval = (h > 0.0) ? std::log(h) + eh * kLn2 : kNaN;
       }
       // An underflow must not lose the sign
       if (val == 0.0 && G != 0.0) val = std::copysign(std::numeric_limits<double>::denorm_min(), G);
@@ -256,11 +280,13 @@ struct Kernel {
     return (sf == 0) ? val : std::ldexp(val, -sf);
   }
 
-  Point point(double y) const noexcept {
+  // Only y - mu and, for b < 0, A(y) are differences; the other uses of y have relative condition 1
+  Point point(DD y) const noexcept {
     // For b >= 0 both terms are nonnegative and b has full relative accuracy
-    const double A = (b >= 0.0) ? a + b * y : near(y, 0);
-    return {y, A, A + be * y, w * detail::two_sum(y, -mu).h};
+    const double A = (b >= 0.0) ? a + b * y.h : near(y, 0);
+    return {y.h, A, A + be * y.h, w * detail::dd_minus(y, mu)};
   }
+  Point point(double y) const noexcept { return point(DD{y, 0.0}); }
 
   // Rate function J(y) = D(y, M) + D(A, M om) / beta, D(x, m) = x log(x/m) + m - x: convex, J(mu) = 0.
   // Both differences are multiples of d = w (y - mu), and the second term needs no division by beta.
@@ -309,13 +335,15 @@ struct Kernel {
   // log P(y) for y = 0 or real y >= 1, -Inf where a factor of the product is not positive.
   // log P(y) = log{a / sqrt(2 pi y M A)} - J(y) - s(y) - s(A/beta) + s(M/beta), s = stirling_rem.
   // `pt` receives the point when y >= 1.
-  double logpmf(double y, Point* pt = nullptr) const noexcept {
+  double logpmf(double y, Point* pt = nullptr) const noexcept { return logpmf(DD{y, 0.0}, pt); }
+  double logpmf(DD y2, Point* pt = nullptr) const noexcept {
+    const double y = y2.h;
     if (degenerate) return (y == 0.0) ? 0.0 : -kInf;
     if (y == 0.0) return lp0;
     if (y == kInf) return -kInf;
-    const Point p = point(y);
+    const Point p = point(y2);
     if (pt) *pt = p;
-    if (y == 1.0) return la + p.A * psif;
+    if (y == 1.0 && y2.l == 0.0) return la + p.A * psif;
     if (b >= 0.0 || be == 0.0 || p.A >= be) {
       // A + beta >= A, so every factor is positive if A is
       if (b < 0.0 && !(p.A > 0.0)) return std::isnan(p.A) ? kNaN : -kInf;
@@ -327,7 +355,7 @@ struct Kernel {
       return 0.5 * log_rate_d2(p) - tail;
     }
     double lE;
-    const double E = near(y, 1, &lE);
+    const double E = near(y2, 1, &lE);
     if (!(E > 0.0)) return std::isnan(E) ? kNaN : -kInf;
     // Near the support end, |A| < beta: Gamma(A/beta + 1) is kept, so that the only vanishing
     // quantity, A + beta, enters once as a logarithm
@@ -356,26 +384,56 @@ struct Kernel {
 
   // Integer m belongs to the support iff m <= max(mu, 1) or phi (C m + |beta|)^2 > c (m - mu)^2. The
   // sign is exact; at a tie the factor is zero and m is outside.
-  bool in_support(double m) const noexcept {
-    if (m <= 1.0 || m <= mu) return true;
+  bool in_support(double m) const noexcept { return in_support(DD{m, 0.0}); }
+  bool in_support(DD m) const noexcept {
+    if (m.h <= 1.0 || detail::dd_minus(m, mu) <= 0.0) return true;
     int e;
     bool tie;
     return g_sign(m, 1, e, tie) > 0.0;
   }
 
-  // Largest count with positive probability: Inf for phi >= phi_min (b >= 0). Exact below 2^53; above, the
-  // rounded solution of A(m) + beta = 0, and at least floor(mu), which is always in the support.
-  double support_end() const noexcept {
-    if (degenerate) return 0.0;
-    if (b >= 0.0) return kInf;
-    const double lam = (a + be) / (-b);
-    // The relative error of lam is a few units of 2^-53, so an end below 2^53 has lam <= 2^54
-    if (!(lam <= 0x1p54) || mu >= 0x1p53 || in_support(0x1p53)) {
-      return std::max(std::max(std::floor(lam), std::floor(mu)), 0x1p53);
+  // Largest count with positive probability: Inf for phi >= phi_min (b >= 0). Exact below 2^105, where
+  // every count is a sum of two doubles, and within 2^-104 relative above. `exact` is FALSE if the sign
+  // test leaves the range of doubles; the value is then a rounded lower bound.
+  DD support_end(bool& exact) const noexcept {
+    exact = true;
+    if (degenerate) return {0.0, 0.0};
+    if (b >= 0.0) return {kInf, 0.0};
+    const double lam = (a + be) / (-b), low = std::max(1.0, std::floor(mu));
+    if (lam <= 0x1p54 && mu < 0x1p53 && !in_support(0x1p53)) return {support_end_small(lam, low), 0.0};
+    int e;
+    bool tie;
+    if (lam < kInf && !std::isnan(g_sign(DD{lam, 0.0}, 1, e, tie))) {
+      // Bracket by steps from the spacing of doubles at lam, then bisect
+      const DD base{low, 0.0};
+      DD lo{std::max(low, std::floor(lam)), 0.0}, hi = lo;
+      double d = std::ldexp(1.0, std::max(0, std::ilogb(lam) - 52));
+      if (in_support(lo)) {
+        while (in_support(hi = detail::dd_shift(lo, d))) { lo = hi; d *= 2.0; }
+      } else {
+        do {
+          hi = lo;
+          lo = detail::dd_shift(hi, -d);
+          if (detail::dd_less(lo, base)) lo = base;
+          d *= 2.0;
+        } while (!in_support(lo));
+      }
+      const double unit = std::ldexp(1.0, std::max(0, std::ilogb(lam) - 104));
+      for (double n; (n = detail::dd_minus(DD{hi.h, 0.0}, lo.h) + (hi.l - lo.l)) > unit; ) {
+        const DD mid = detail::dd_shift(lo, unit * std::floor(0.5 * n / unit));
+        (in_support(mid) ? lo : hi) = mid;
+      }
+      return lo;
     }
+    exact = false;
+    return {std::max(low, std::floor(lam * (1.0 - 0x1p-48))), 0.0};
+  }
+  double support_end() const noexcept { bool exact; return support_end(exact).h; }
+
+  // The same for an end below 2^53; the relative error of lam is a few units of 2^-53
+  double support_end_small(double lam, double low) const noexcept {
     // The threshold of m increases with m, so membership is monotone for m > mu: bracket from the
     // rounded solution of A(m) + beta = 0 and bisect on the exact sign
-    const double low = std::max(1.0, std::floor(mu));
     double lo = std::min(std::max(low, std::ceil(lam) - 1.0), 0x1p53 - 1.0), hi, d = 1.0;
     if (in_support(lo)) {
       while (in_support(hi = std::min(lo + d, 0x1p53))) {
@@ -421,36 +479,36 @@ public:
   double log_ref() const noexcept { return lref; }
   // The largest term k and the sum of the others divided by it, when the largest was added singly;
   // negative otherwise
-  double top() const noexcept { return top_; }
-  double rest() const noexcept { return (top_ < 0.0) ? -1.0 : rest_; }
-  // FALSE when counts that doubles do not resolve contribute more than the truncation error
-  bool resolved() const noexcept { return coarse_ <= 1e-17 * s_[0]; }
+  double top() const noexcept { return (has_top_ && top_.l == 0.0) ? top_.h : -1.0; }
+  double rest() const noexcept { return has_top_ ? rest_ : -1.0; }
   // Truncates relative to the sum without its largest term, so that rest() keeps its relative accuracy
   void resolve_rest() noexcept { relative_to_rest_ = true; }
 
-  // Adds the counts above q, up to last
-  void up_above(double q, double last) noexcept {
-    if (q < 0x1p53) up(q + 1.0, last);
-    else up(q, last, 1.0);
+  // Counts are sums of two doubles, so that they are exact below kMaxExact. Each range is covered by
+  // blocks whose error bound is small and otherwise by single terms; where neither is possible the sum
+  // is not resolved and is reported as capped.
+  static constexpr double kMaxExact = 0x1p105;
+  // Below it log P(k + 1) - log P(k) loses digits, since log P is rounded to a multiple of 2^-12 or more.
+  // Reached only if y or a is above 2^29, because the logarithms in log P are below 2^10
+  static constexpr double kUnresolved = -0x1p40;
+
+  // l + step for an integer step; below 2^52 the sum of doubles is exact
+  static DD shift(DD l, double step) noexcept {
+    return (l.h < 0x1p52 && std::fabs(step) < 0x1p52) ? DD{l.h + step, 0.0} : detail::dd_shift(l, step);
   }
 
-  // Adds the counts below q, down to low
-  void down_below(double q, double low) noexcept {
-    if (q <= 0x1p53) down(q - 1.0, low);
-    else down(q, low, 0.0);
-  }
-
-  // Adds the counts l + shift, l + shift + 1, ..., last; shift = 1 where l + 1 is not a double
-  void up(double l, double last, double shift = 0.0) noexcept {
+  // Adds the counts l, l + 1, ..., last. With closed = FALSE counts above last can have probability too.
+  void up(DD l, DD last, bool closed = true) noexcept {
     int wait = 0, back = kRetry;
-    while (l <= last && !capped_) {
-      const bool sparse = l >= 0x1p53; // consecutive counts are not representable
-      if (l >= 64.0 && wait == 0) {
+    if (std::max(l.h, k_.a) >= 0x1p29 && !detail::dd_less(last, l) && k_.logpmf(l) <= kUnresolved
+        && first_is_sum_up(l)) return;
+    while (!detail::dd_less(last, l) && !capped_) {
+      if (l.h >= 64.0 && wait == 0) {
         const int m = block_up(l, last);
         if (m >= 5) {
-          add_block(l, m, shift);
-          l += std::ldexp(1.0, m);
-          if (stop_up(l - 1.0, last, kNaN)) return;
+          add_block(l, m);
+          l = shift(l, std::ldexp(1.0, m));
+          if (stop_up(shift(l, -1.0), last, kNaN)) return;
           back = kRetry;
           continue;
         }
@@ -461,32 +519,32 @@ public:
       Kernel::Point p{};
       const double lp = k_.logpmf(l, &p);
       // Membership is monotone, so the remaining counts have probability zero as well
-      if (lp == -kInf && l > k_.mu) return;
-      if (sparse) { add_geometric(l, lp, last, true); return; }
+      if (lp == -kInf && l.h > k_.mu) return;
+      if (l.h >= kMaxExact) {
+        capped_ = !first_is_sum_up(l);
+        return;
+      }
       add(l, lp, 1.0);
       // The remaining sum is negligible only if its first term is
       if (last_p_ <= 1e-17 * s_[0] && stop_up(l, last, lp)) return;
-      l += 1.0;
+      l = shift(l, 1.0);
     }
+    if (!closed) capped_ = true;
   }
 
-  // Adds the counts e, e - 1, ..., low; with shift = 0 it starts at e - 1, which is not a double
-  void down(double e, double low, double shift = 1.0) noexcept {
+  // Adds the counts e, e - 1, ..., low
+  void down(DD e, DD low) noexcept {
     int wait = 0, back = kRetry;
-    while (e >= low && !capped_) {
-      if (shift == 0.0 && e <= 0x1p53) {
-        shift = 1.0;
-        e -= 1.0;
-      }
-      const bool sparse = e >= 0x1p53;
-      if (e >= 64.0 && wait == 0) {
+    if (std::max(e.h, k_.a) >= 0x1p29 && !detail::dd_less(e, low) && k_.logpmf(e) <= kUnresolved
+        && first_is_sum_down(e)) return;
+    while (!detail::dd_less(e, low) && !capped_) {
+      if (e.h >= 64.0 && wait == 0) {
         const int m = block_down(e, low);
         if (m >= 5) {
           const double len = std::ldexp(1.0, m);
-          if (e < 0x1p53) add_block(e - len + 1.0, m);
-          else add_block(e - len, m, shift);
-          e -= len;
-          if (stop_down(e + 1.0, kNaN)) return;
+          add_block(shift(e, 1.0 - len), m);
+          e = shift(e, -len);
+          if (stop_down(shift(e, 1.0), kNaN)) return;
           back = kRetry;
           continue;
         }
@@ -496,10 +554,13 @@ public:
       if (wait > 0) --wait;
       Kernel::Point p{};
       const double lp = k_.logpmf(e, &p);
-      if (sparse) { add_geometric(e, lp, low, false); return; }
+      if (e.h >= kMaxExact) {
+        capped_ = !first_is_sum_down(e);
+        return;
+      }
       add(e, lp, 1.0);
       if (last_p_ <= 1e-17 * s_[0] && stop_down(e, lp)) return;
-      e -= 1.0;
+      e = shift(e, -1.0);
     }
   }
 
@@ -508,9 +569,10 @@ private:
   double k0;
   int jmax;
   double lref = -kInf, s_[3] = {0.0, 0.0, 0.0}, comp_[3] = {0.0, 0.0, 0.0}, err_ = 0.0, terms_ = 0.0;
-  bool capped_ = false, relative_to_rest_ = false;
+  bool capped_ = false, relative_to_rest_ = false, has_top_ = false;
   unsigned count_ = 0;
-  double top_ = -1.0, rest_ = 0.0, last_p_ = 0.0, coarse_ = 0.0;
+  DD top_{-1.0, 0.0};
+  double rest_ = 0.0, last_p_ = 0.0;
   // Single terms added before a block is tried again after a refusal, doubled at each further refusal.
   // Any values are valid: a block replaces single terms and changes the sum by less than its error bound.
   static constexpr int kRetry = 8, kMaxRetry = 256;
@@ -518,7 +580,7 @@ private:
   // Truncation errors are kept below 1e-17 of this value
   double scale() const noexcept {
     // 1e-290 keeps the truncation error, 1e-307, a normal number when the other terms underflow
-    return (relative_to_rest_ && top_ >= 0.0) ? std::min(s_[0], std::max(rest_, 1e-290)) : s_[0];
+    return (relative_to_rest_ && has_top_) ? std::min(s_[0], std::max(rest_, 1e-290)) : s_[0];
   }
 
   void acc(int j, double t) noexcept {
@@ -527,83 +589,64 @@ private:
     s_[j] = s;
   }
 
-  // `dk` is the part of the position lost in rounding k
-  void add(double k, double lp, double weight, double dk = 0.0) noexcept {
+  void add(DD k, double lp, double weight) noexcept {
     terms_ += 1.0;
     if ((++count_ & 1023u) == 0 && (detail::interrupted(1024) || terms_ > LAGRANGEDIST_MAX_TERMS)) capped_ = true;
     if (lp == -kInf) return;
-    if (s_[0] == 0.0) {
-      lref = lp;
-      last_p_ = weight;
-      if (weight == 1.0) top_ = k;
-      else rest_ = weight;
-    } else if (lp > lref) {
-      const double f = std::exp(lref - lp);
+    bool largest = false;
+    if (s_[0] == 0.0 || lp > lref) {
+      largest = true;
+      const double f = (s_[0] == 0.0) ? 0.0 : std::exp(lref - lp);
       for (int j = 0; j <= jmax; ++j) { s_[j] *= f; comp_[j] *= f; }
       err_ *= f;
-      coarse_ *= f;
       lref = lp;
-      rest_ = (rest_ + ((top_ < 0.0) ? 0.0 : 1.0)) * f + ((weight == 1.0) ? 0.0 : weight);
-      top_ = (weight == 1.0) ? k : -1.0;
+      rest_ = (rest_ + (has_top_ ? 1.0 : 0.0)) * f + ((weight == 1.0) ? 0.0 : weight);
+      has_top_ = weight == 1.0;
+      top_ = k;
     }
     const double dl = lp - lref;
     double p = weight;
     // Weights reach 2^900, so their product with a subnormal exponential is formed in logarithms
     if (dl != 0.0) p = (dl > -700.0) ? weight * std::exp(dl) : std::exp(dl + std::log(weight));
     last_p_ = p;
-    if (lp < lref || k != top_) rest_ += (lp == lref && top_ < 0.0) ? 0.0 : p;
+    if (!largest) rest_ += p;
     acc(0, p);
-    for (int j = 1; j <= jmax; ++j) { p *= (k - k0) + dk; acc(j, p); }
+    for (int j = 1; j <= jmax; ++j) { p *= detail::dd_minus(k, k0); acc(j, p); }
   }
 
-  // Beyond 2^53 a range that is too steep for blocks is a geometric series to first order: the sum
-  // lies between P(k) and P(k) / (1 - e^lr), which differ by O(1) in a logarithm of order k. Past the
-  // zero of A, where J is not defined, P is multiplied by the number of counts left, an upper bound
-  // while P decreases; these counts are then not resolved by the spacing of doubles.
-  void add_geometric(double k, double lp, double end, bool upward) noexcept {
-    const Kernel::Point p = k_.point(k);
-    const double n = std::fabs(end - k) + 1.0;
-    const double lr = (p.A > 0.0) ? (upward ? -1.0 : 1.0) * k_.rate_d1(p) : -1.0 / n;
-    if (lr < 0.0) add(k, lp, std::min(n, -1.0 / std::expm1(lr)));
-    else if (n < 0x1p53) add(k, lp, n);
-    else capped_ = true;
-    coarse_ += last_p_;
-  }
-
-  void add_block(double l, int m, double shift = 0.0) noexcept {
+  void add_block(DD l, int m) noexcept {
     const double eb = error_bound_log(l, m);
     const BlockRule& r = block_rule(m);
     const double len = std::ldexp(1.0, m), mid = 0.5 * (len - 1.0);
     for (int i = 0; i < 16; ++i) {
-      const DD x = detail::two_sum(l, (mid + shift) + r.x[i] * len);
-      Kernel::Point p{};
-      double lp = k_.logpmf(x.h, &p);
-      // Taylor correction of the rounding of the node. Above 2^53 the rounding x.l can be a sizable part
-      // of the standard deviation s: the second term is (x.l/s)^2 / 2, the third is smaller by s/mu.
-      const bool wide = x.h >= 0x1p53;
-      if (p.A > 0.0) lp -= x.l * (k_.rate_d1(p) + (wide ? 0.5 * x.l * k_.rate_d2(p) : 0.0));
-      add(x.h, lp, r.w[i] * len, wide ? x.l : 0.0);
+      const DD x = detail::dd_shift(l, mid + r.x[i] * len);
+      add(x, k_.logpmf(x), r.w[i] * len);
     }
     err_ += std::exp(eb - lref);
   }
+
+  // log P at x = x.h + x.l. With f = log P, f(x) = f(x.h) - x.l J'(x.h) up to x.l^2 J''/2 and x.l times the
+  // derivative of the factor of exp(-J), at most (1/y + |th|/M + |b|/A) for A >= beta. If these are below
+  // 2^-54 the expansion is used, otherwise f is evaluated at x itself.
 
   // Logarithm of a bound on the error of the 16-point rule on {l, ..., l + 2^m - 1}. A Gaussian rule
   // of degree 31 has error at most (4/3) 2^m 4^-31 S, S the maximum of |P| on the ellipse with foci at
   // the ends of the block and semi-axes (17/8) H, (15/8) H. S is bounded (I) through
   // P = sqrt{J''/(2 pi)} exp(-J - s(y) - s(A/beta) + s(M/beta)) when A > 0, and (II) through
   // 1/Gamma(A/beta + 2), which is entire, when A/beta >= -1.3.
-  double error_bound_log(double l, int m) const noexcept {
+  double error_bound_log(DD l, int m) const noexcept {
     const double H = 0.5 * (std::ldexp(1.0, m) - 1.0), eta = 1.875 * H;
-    const double xl = l - 1.125 * H, xr = l + 3.125 * H;
+    const DD dl = detail::dd_shift(l, -1.125 * H), dr = detail::dd_shift(l, 3.125 * H);
+    const double xl = dl.h, xr = dr.h;
     if (!(xl >= 1.0)) return kInf;
     const double be = k_.be, b = k_.b, a = k_.a;
-    const Kernel::Point pl = k_.point(xl), pr = k_.point(xr);
+    const Kernel::Point pl = k_.point(dl), pr = k_.point(dr);
     const double Am = std::min(pl.A, pr.A), Mm = std::min(pl.M, pr.M);
     if (!(Mm > 0.0)) return kInf;
     const double s_xl = detail::stirling_rem(xl);
     double sup = kInf;
     if (Am > 0.0) {
-      const double jmin = (xl <= k_.mu && k_.mu <= xr) ? 0.0 : std::min(k_.rate(pl), k_.rate(pr));
+      const double jmin = (pl.d <= 0.0 && pr.d >= 0.0) ? 0.0 : std::min(k_.rate(pl), k_.rate(pr));
       const double ej = (eta / xl) * (a / Mm * eta) * (a / Am); // eta^2 max J'', ordered against overflow
       const double v = 0.5 * k_.log_rate_d2({xl, Am, Mm, 0.0}) - kLogSqrt2Pi - jmin + 0.5 * ej + s_xl
         + (be == 0.0 ? 0.0 : detail::stirling_rem(Am / be) + detail::stirling_rem(Mm / be));
@@ -631,7 +674,7 @@ private:
 
   // TRUE when the error bound of the block is below 1e-17 of every sum. All terms are nonnegative, so the
   // sums are at least the partial sums, or, before there are any, the sums over the block itself.
-  bool small_error(double l, int m) const noexcept {
+  bool small_error(DD l, int m) const noexcept {
     double v0 = lref + std::log(scale()), v2 = lref + std::log(s_[2]);
     const double e = error_bound_log(l, m) - kLogTrunc;
     if (!(s_[0] > 0.0) || (jmax == 2 && !(s_[2] > 0.0))) {
@@ -641,24 +684,25 @@ private:
     if (!(e <= v0)) return false;
     if (jmax == 0) return true;
     const double H = 0.5 * (std::ldexp(1.0, m) - 1.0);
-    const double D = std::max(std::fabs(l - 1.125 * H - k0), std::fabs(l + 3.125 * H - k0)) + 1.875 * H;
+    const double D = std::max(std::fabs(detail::dd_minus(l, k0) - 1.125 * H), std::fabs(detail::dd_minus(l, k0) + 3.125 * H)) + 1.875 * H;
     return e + 2.0 * std::log(D) <= v2;
   }
 
   // Logarithms of the block sums of P(k) and (k - k0)^2 P(k) by the 16-point rule
-  void block_sums(double l, int m, double& v0, double& v2) const noexcept {
+  void block_sums(DD l, int m, double& v0, double& v2) const noexcept {
     const BlockRule& r = block_rule(m);
     const double len = std::ldexp(1.0, m), mid = 0.5 * (len - 1.0);
-    double x[16], lp[16], top = -kInf, t0 = 0.0, t2 = 0.0;
+    double lp[16], u[16], top = -kInf, t0 = 0.0, t2 = 0.0;
     for (int i = 0; i < 16; ++i) {
-      x[i] = l + (mid + r.x[i] * len);
-      lp[i] = k_.logpmf(x[i]);
+      const DD x = detail::dd_shift(l, mid + r.x[i] * len);
+      u[i] = detail::dd_minus(x, k0) / len;
+      lp[i] = k_.logpmf(x);
       top = std::max(top, lp[i]);
     }
     for (int i = 0; i < 16; ++i) {
-      const double p = r.w[i] * std::exp(lp[i] - top), u = (x[i] - k0) / len;
+      const double p = r.w[i] * std::exp(lp[i] - top);
       t0 += p;
-      t2 += p * u * u;
+      t2 += p * u[i] * u[i];
     }
     v0 = top + std::log(t0) + m * kLn2;
     v2 = top + std::log(t2) + 3.0 * m * kLn2;
@@ -666,42 +710,72 @@ private:
 
   // Block exponent for a block with at most `size` counts that starts from the scale of the PMF at x;
   // 0 when single terms are to be used
-  int first_exponent(double x, double size) const noexcept {
+  int first_exponent(DD x, double size) const noexcept {
     const Kernel::Point p = k_.point(x);
     if (k_.b < 0.0 && p.A < 2.0 * k_.be) {
       size = std::min(size, 0.5 * k_.be / (-k_.b));
     } else if (p.A > 0.0) {
-      size = std::min(size, 2.0 / std::sqrt(k_.rate_d2(p)));
+      size = std::min(size, 2.0 * std::exp(-0.5 * k_.log_rate_d2(p)));
       if (size >= 32.0) size = std::min(size, 4.0 / std::fabs(k_.rate_d1(p)));
     }
     return (size >= 32.0) ? std::ilogb(size) : 0;
   }
-  // Smallest exponent: 32 counts, and at least the spacing of doubles at x, so that sums advance
-  static int min_exponent(double x) noexcept { return std::max(5, std::ilogb(x) - 52); }
-  int block_up(double l, double last) const noexcept {
-    int m = first_exponent(l, std::min(0.5 * l, last - l + 1.0));
+  // Smallest exponent: 32 counts. Above kMaxExact the ends of a block at x are rounded by up to 2^-105 x
+  // counts: that is below 2^-53 of its length from the exponent ilogb(x) - 52 on, and negligible for every
+  // length once 2^-105 x P(x) is below 1e-17 of the sum.
+  int min_exponent(DD x) const noexcept {
+    if (x.h < kMaxExact) return 5;
+    const bool negligible = s_[0] > 0.0
+      && k_.logpmf(x) + std::log(x.h) - 105.0 * kLn2 <= kLogTrunc + std::log(scale()) + lref;
+    return std::ilogb(x.h) - (negligible ? 100 : 52);
+  }
+  int block_up(DD l, DD last) const noexcept {
+    int m = first_exponent(l, std::min(0.5 * l.h, count(l, last)));
     const int low = min_exponent(l);
     while (m >= low && !small_error(l, m)) --m;
     return (m >= low) ? m : 0;
   }
-  int block_down(double e, double low_end) const noexcept {
-    int m = first_exponent(e, std::min(0.25 * e, e - low_end + 1.0));
+  int block_down(DD e, DD low_end) const noexcept {
+    int m = first_exponent(e, std::min(0.25 * e.h, count(low_end, e)));
     const int low = min_exponent(e);
-    while (m >= low && !small_error(e - std::ldexp(1.0, m) + 1.0, m)) --m;
+    while (m >= low && !small_error(detail::dd_shift(e, 1.0 - std::ldexp(1.0, m)), m)) --m;
     return (m >= low) ? m : 0;
   }
+  // Number of counts in {x, ..., y}
+  static double count(DD x, DD y) noexcept { return (y.h == kInf) ? kInf : (y.h - x.h) + (y.l - x.l) + 1.0; }
 
   // Logarithm of a bound on P(k+1)/P(k) for all k >= y in the support when b < 0. While A >= beta the PMF
   // is log-concave and the ratio at y is a bound: it is the difference of two log-probabilities, raised by
   // its largest rounding error, or, since J is convex and s(y) - s(y+1) <= log(1 + 1/y) / 2,
   //   -J'(y) - log(1 + b/A) / 2, plus -log(1 + th/M) / 2 + s(M/beta + th/beta) - s(M/beta) for th < 0,
   // which has no cancellation. Once A < beta it is beta max{1, 2/((1 - beta)(y - 1))}^(|b|/beta).
-  double log_majorant(double y, double lp) const noexcept {
+  // P(l) <= sum_{k >= l} P(k) <= P(l) / (1 - e^lr): the first term is added as the whole sum if the
+  // logarithms of both bounds agree within 2^-51 of their size, the rounding error of log P(l)
+  bool first_is_sum_up(DD l) noexcept {
+    Kernel::Point p{};
+    const double lp = k_.logpmf(l, &p);
+    if (!(s_[0] == 0.0 && p.d > 0.0 && lp > -kInf)) return false;
+    const double lr = (k_.b >= 0.0) ? -k_.rate_d1(p) : log_majorant(l, lp);
+    if (!(lr < 0.0 && -std::log(-std::expm1(lr)) <= -0x1p-51 * lp)) return false;
+    add(l, lp, 1.0);
+    return true;
+  }
+  // The same for sum_{k <= e} P(k), with the bound of stop_down
+  bool first_is_sum_down(DD e) noexcept {
+    Kernel::Point p{};
+    const double lp = k_.logpmf(e, &p);
+    if (!(s_[0] == 0.0 && p.d < 0.0 && lp > -kInf)) return false;
+    if (!(std::max(log_lower_bound(p), k_.lp0) + kLn2 - lp <= -0x1p-51 * lp)) return false;
+    add(e, lp, 1.0);
+    return true;
+  }
+  double log_majorant(DD y2, double lp) const noexcept {
+    const double y = y2.h;
     const double be = k_.be, b = k_.b, cc = (be == 0.0) ? kInf : -b / be;
-    const Kernel::Point p = k_.point(y);
+    const Kernel::Point p = k_.point(y2);
     double lr = -kInf;
     if (cc >= 0.5 || p.A >= be) {
-      const double lp1 = k_.logpmf(y + 1.0);
+      const double lp1 = k_.logpmf(detail::dd_shift(y2, 1.0));
       if (lp1 > -kInf) {
         lr = lp1 - lp + 1e-14 * (1.0 + std::max(std::fabs(lp), std::fabs(lp1)) + std::log1p(y));
         if (p.A + b > 0.0 && p.M + k_.th > 0.0) {
@@ -721,8 +795,9 @@ private:
 
   // Upper sums stop when the counts after y add less than 1e-17 of the sum. For b >= 0 the ratio
   // P(k+1)/P(k) is at most exp(-J'(y)), so they add at most P(y) / (exp(J'(y)) - 1).
-  bool stop_up(double y, double last, double lp) const noexcept {
-    if (!(s_[0] > 0.0 && y > std::max(std::max(k_.mu, k0), 1.0) && y < last)) return false;
+  bool stop_up(DD y, DD last, double lp) const noexcept {
+    const double yk = detail::dd_minus(y, k0);
+    if (!(s_[0] > 0.0 && detail::dd_minus(y, k_.mu) > 0.0 && yk > 0.0 && y.h > 1.0 && detail::dd_less(y, last))) return false;
     const double eps0 = 1e-17 * scale();
     double p = last_p_;
     if (std::isnan(lp)) {
@@ -735,25 +810,29 @@ private:
     const double le0 = std::log(eps0) + lref;
     if (jmax == 0 && k_.b >= 0.0) return lp - std::log(std::expm1(k_.rate_d1(k_.point(y)))) <= le0;
     double lr = (k_.b >= 0.0) ? -k_.rate_d1(k_.point(y)) : log_majorant(y, lp);
-    lr += jmax * std::log1p(1.0 / (y - k0));
+    lr += jmax * std::log1p(1.0 / yk);
     // sum_{i=1}^{n} e^{i lr}, n = last - y, is at most 1/(e^{-lr} - 1) and at most n max(1, e^{n lr})
-    const double n = last - y;
+    const double n = count(y, last) - 1.0;
     double T = (n < kInf) ? std::log(n) + std::max(0.0, n * lr) : kInf;
     if (lr < 0.0) T = std::min(T, -std::log(std::expm1(-lr)));
     T += lp;
-    return T <= le0 && (jmax < 2 || 2.0 * std::log(y - k0) + T <= std::log(1e-17 * s_[2]) + lref);
+    return T <= le0 && (jmax < 2 || 2.0 * std::log(yk) + T <= std::log(1e-17 * s_[2]) + lref);
+  }
+
+  // Logarithm of the bound kq e^{-J(y)} / {1 - e^{J'(y)}} on sum_{k=1}^{y} P(k), y < mu
+  double log_lower_bound(const Kernel::Point& p) const noexcept {
+    const double kq = (k_.b >= 0.0) ? 0.4 : 0.44 * k_.a / std::sqrt(std::min(k_.a, k_.mu) * k_.om * k_.mu);
+    return std::log(kq) - k_.rate(p) - std::log(-std::expm1(k_.rate_d1(p)));
   }
 
   // Lower sums stop when P(0) + sum_{k=1}^{y} P(k) <= P(0) + kq e^{-J(y)} / {1 - e^{J'(y)}} is
   // negligible, y < mu; kq bounds the factor of e^{-J}
-  bool stop_down(double y, double lp) const noexcept {
-    if (!(s_[0] > 0.0 && y >= 2.0 && y < k_.mu)) return false;
+  bool stop_down(DD y, double lp) const noexcept {
+    if (!(s_[0] > 0.0 && y.h >= 2.0 && detail::dd_minus(y, k_.mu) < 0.0)) return false;
     // The bound is at least P(y)
     if ((std::isnan(lp) ? std::exp(k_.logpmf(y) - lref) : last_p_) > 1e-17 * scale()) return false;
     const Kernel::Point p = k_.point(y);
-    const double kq = (k_.b >= 0.0) ? 0.4 : 0.44 * k_.a / std::sqrt(std::min(k_.a, k_.mu) * k_.om * k_.mu);
-    const double B = std::exp(std::log(kq) - k_.rate(p) - lref - std::log(-std::expm1(k_.rate_d1(p))))
-      + std::exp(k_.lp0 - lref);
+    const double B = std::exp(log_lower_bound(p) - lref) + std::exp(k_.lp0 - lref);
     return B <= 1e-17 * scale() && (jmax < 2 || k0 * k0 * B <= 1e-17 * s_[2]);
   }
 };
@@ -762,7 +841,9 @@ private:
 // the mass function restricted to its support (and to t_cap, if positive) and normalized
 struct Law {
   Kernel k;
-  double xm = kInf;                  // last count
+  double xm = kInf;                  // last count, rounded above 2^53
+  DD last{kInf, 0.0};                // last count
+  bool closed = true;                // FALSE: only a lower bound of the last count is known
   bool proper = true;                // FALSE: unnormalized product formula with phi < phi_min
   double log_z = 0.0, terms = 0.0, err = 0.0;
   double top = -1.0, lp_top = 0.0;   // count with probability above 1/2, if any, and log P(top)
@@ -772,7 +853,7 @@ struct Law {
   // With normalize_now = FALSE the caller sets log_z, top and lp_top for a finite support
   Law(double mu, double phi, double beta, bool truncate, int t_cap = -1, bool normalize_now = true) noexcept {
     k.make(mu, phi, beta);
-    if (k.degenerate) { xm = 0.0; return; }
+    if (k.degenerate) { last = {0.0, 0.0}; xm = 0.0; return; }
     if (!(std::isfinite(k.lp0) && k.a < kInf && mu * k.W.h < kInf)) { // a = mu w or mu W overflows
       log_z = kNaN;
       proper = truncate || !(k.b < 0.0);
@@ -781,22 +862,29 @@ struct Law {
       if (k.b < 0.0 && k.w > 4.0) zero_from = std::max(2.0, std::max(k.mu, 1.0) * (1.0 + 4.0 / k.w + 0x1p-50));
       return;
     }
-    xm = k.support_end();
+    last = k.support_end(closed);
+    xm = last.h;
     if (!truncate) {
       // Within 16 units in the last place of phi_min, the rounding of phi obtained from other
       // parameters, the product formula sums to 1 to double precision and is a law
       proper = !(k.b < 0.0) || -k.b * k.K <= 16.0 * std::numeric_limits<double>::epsilon() * (k.c.h + k.abi);
       return;
     }
-    if (t_cap > 0) xm = std::min(xm, static_cast<double>(t_cap));
+    if (t_cap > 0 && xm > t_cap) {
+      xm = static_cast<double>(t_cap);
+      last = {xm, 0.0};
+      closed = true;
+    }
     if (xm < kInf && normalize_now) normalize();
   }
+
+  // Smallest double not below the last count, where F reaches 1 on the grid of doubles
+  double end_up() const noexcept { return (last.l > 0.0) ? std::nextafter(xm, kInf) : xm; }
 
   // log P(y) for a count y
   double logpmf(double y) const noexcept {
     if (std::isnan(log_z)) return (y >= zero_from) ? -kInf : kNaN;
-    // An end above 2^53 is rounded; the mass function itself decides there
-    if (y > xm && !(xm >= 0x1p53)) return -kInf;
+    if (!before_end(y)) return -kInf;
     return (y == top) ? lp_top : normalized(y, k.logpmf(y));
   }
 
@@ -806,27 +894,32 @@ struct Law {
     return (xm < kInf && proper) ? std::min(0.0, lp - log_z) : lp;
   }
 
+  // y <= last count; where that is not known exactly the mass function decides
+  bool before_end(double y) const noexcept { return !closed || !detail::dd_less(last, DD{y, 0.0}); }
+
   // log P(Y > q) and log P(Y <= q) by direct summation, for an integer q >= 0. A side that contains
   // the mode is summed outward from c0 = min(floor(mu), xm).
   double log_upper(double q) const noexcept {
-    if (q >= xm) return -kInf;
+    if (closed && !detail::dd_less(DD{q, 0.0}, last)) return -kInf;
     const double c0 = std::min(std::floor(k.mu), xm);
     LawSum s(k, 0.0, 0);
-    if (q + 1.0 < c0) {
-      s.up(c0, xm);
-      s.down_below(c0, q + 1.0);
+    if (c0 - q > 1.0) {
+      s.up({c0, 0.0}, last, closed);
+      s.down(detail::two_sum(c0, -1.0), detail::two_sum(q, 1.0));
     } else {
-      s.up_above(q, xm);
+      s.up(detail::two_sum(q, 1.0), last, closed);
     }
     return finish(s);
   }
   double log_lower(double q) const noexcept {
-    if (q >= xm && proper) return 0.0;
-    q = std::min(q, xm);
+    if (closed && !detail::dd_less(DD{q, 0.0}, last)) {
+      if (proper) return 0.0;
+      q = xm;
+    }
     const double c0 = std::min(std::floor(k.mu), xm);
     LawSum s(k, 0.0, 0);
-    s.down(std::min(q, c0), 0.0);
-    if (q > c0) s.up_above(c0, q);
+    s.down({std::min(q, c0), 0.0}, {0.0, 0.0});
+    if (q > c0) s.up(detail::two_sum(c0, 1.0), {q, 0.0});
     return finish(s);
   }
 
@@ -842,7 +935,7 @@ struct Law {
     }
     double ls;
     bool is_lower;
-    if (k.degenerate || (proper && q >= xm)) {
+    if (k.degenerate || (proper && closed && !detail::dd_less(DD{q, 0.0}, last))) {
       ls = -kInf;
       is_lower = false;
     } else if (!proper) {
@@ -869,8 +962,8 @@ struct Law {
     double c = (top >= 0.0) ? top : std::min(std::floor(k.mu), xm);
     for (int pass = 0; pass < 2; ++pass) {
       LawSum s(k, c, 2);
-      s.up_above(c, xm);
-      s.down_below(c, 0.0);
+      s.up(detail::two_sum(c, 1.0), last, closed);
+      s.down(detail::two_sum(c, -1.0), {0.0, 0.0});
       if (s.capped()) { mean = var = kNaN; return; }
       const double f = std::exp(s.log_ref() - log_z), e1 = f * s.moment(1);
       mean = c + e1;
@@ -914,10 +1007,10 @@ private:
     const double k0 = std::min(std::floor(k.mu), xm);
     LawSum s(k, k0, 0);
     s.resolve_rest();
-    s.up(k0, xm);
-    s.down_below(k0, 0.0);
+    s.up({k0, 0.0}, last, closed);
+    s.down(detail::two_sum(k0, -1.0), {0.0, 0.0});
     terms = s.terms();
-    if (s.capped() || !s.resolved()) { log_z = kNaN; return; }
+    if (s.capped()) { log_z = kNaN; return; }
     log_z = s.log_value();
     err = s.error_bound() / s.moment(0);
     // A probability p above 1/2 has log p = -log(1 + r), r the sum of the other terms divided by the
