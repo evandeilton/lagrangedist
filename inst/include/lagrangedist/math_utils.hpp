@@ -6,6 +6,8 @@
 #include <limits>
 #include <random>
 #include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace lagrangedist {
 namespace detail {
@@ -108,73 +110,83 @@ inline bool is_end_prob(double p, bool log_p) noexcept {
   return log_p ? (p == 0.0 || std::isinf(p)) : (p == 0.0 || p == 1.0);
 }
 
-// Smallest integer v in [0, v_max] with cdf(v) at or past `target` (>= in the lower tail, <= in the
-// upper one) for a monotone cdf, searched outward from x; its cdf value is stored in f_at. NaN if
-// there is none or cdf is NaN.
+// Quantile inf{y in 0, 1, ..., v_max : F(y) >= p} for a distribution function evaluated by cdf(y) on the
+// requested scale (upper tail: P(Y > y) <= p). The search visits points that depend on p only through
+// earlier comparisons with it, so the result is non-decreasing in p even where F is flat or uneven in
+// its last digits. Let y be the exact answer. If p is not attained at y and the largest value of F
+// below p agrees with p within a relative 64 u, u = 2^-53, the difference is attributed to rounding and
+// the first y with that value is returned; hence the quantile inverts cdf wherever cdf changes.
+// `start` and `step` set the first bracket.
 template <typename Cdf>
-inline double smallest_reaching(double x, double target, bool lower_tail, double v_max,
-                                const Cdf& cdf, double& f_at) {
+inline double quantile_by_bisection(double p, bool lower_tail, bool log_p, double start, double step,
+                                    double v_max, const Cdf& cdf) {
+  const double inf = std::numeric_limits<double>::infinity();
   const double nan_v = std::numeric_limits<double>::quiet_NaN();
-  const auto reached = [&](double f) { return lower_tail ? f >= target : f <= target; };
-  double lo = -1.0, hi = x; // cdf misses the target at lo and reaches it at hi
-  double f = cdf(x);
-  if (std::isnan(f)) return nan_v;
-  if (reached(f)) {
-    f_at = f;
-    for (double step = 1.0; hi > 0.0; step *= 2.0) {
-      const double v = std::max(0.0, hi - step);
-      f = cdf(v);
-      if (std::isnan(f)) return nan_v;
-      if (!reached(f)) { lo = v; break; }
-      hi = v;
-      f_at = f;
-    }
-  } else {
-    lo = x;
-    for (double step = 1.0; ; step *= 2.0) {
-      if (lo >= v_max) return nan_v;
-      hi = std::min(v_max, lo + step);
-      f = cdf(hi);
-      if (std::isnan(f)) return nan_v;
-      if (reached(f)) { f_at = f; break; }
+  // Values of cdf already computed; the two searches visit almost the same points
+  std::vector<std::pair<double, double>> seen;
+  seen.reserve(64);
+  const auto value = [&](double v) {
+    for (const auto& s : seen) if (s.first == v) return s.second;
+    const double f = cdf(v);
+    seen.emplace_back(v, f);
+    return f;
+  };
+  // Smallest visited y that reaches target; near = closest value on the other side of target
+  const auto search = [&](double target, double& near, double& at) -> double {
+    near = lower_tail ? -inf : inf;
+    at = nan_v;
+    bool bad = false;
+    const auto reached = [&](double v) {
+      if (v >= v_max) { at = nan_v; return true; }
+      const double f = value(v);
+      if (std::isnan(f)) { bad = true; return true; }
+      if (lower_tail ? f >= target : f <= target) { at = f; return true; }
+      near = lower_tail ? std::max(near, f) : std::min(near, f);
+      return false;
+    };
+    double lo = -1.0, hi = start, d = step;
+    if (reached(hi)) {
+      while (hi > 0.0 && !bad) {
+        const double v = std::max(0.0, hi - d), at_hi = at;
+        if (!reached(v)) { lo = v; at = at_hi; break; }
+        hi = v;
+        d *= 2.0;
+      }
+    } else {
       lo = hi;
+      for (;;) {
+        hi = std::min(v_max, lo + d);
+        if (reached(hi)) break;
+        lo = hi;
+        d *= 2.0;
+      }
     }
-  }
-  while (hi - lo > 1.0) {
-    const double mid = std::floor(lo + 0.5 * (hi - lo));
-    f = cdf(mid);
-    if (std::isnan(f)) return nan_v;
-    if (reached(f)) { hi = mid; f_at = f; }
-    else lo = mid;
-  }
-  return hi;
+    while (hi - lo > 1.0 && !bad) {
+      // Geometric steps while the ends differ by orders of magnitude: a few dozen instead of up to 1000
+      const double mid = std::floor((hi > 1024.0 * (lo + 2.0)) ? std::sqrt(lo + 2.0) * std::sqrt(hi)
+                                                               : lo + 0.5 * (hi - lo)), at_hi = at;
+      if (mid <= lo || mid >= hi) break; // consecutive counts are not representable
+      if (reached(mid)) { hi = mid; }
+      else { lo = mid; at = at_hi; }
+    }
+    return (bad || hi == inf) ? nan_v : hi;
+  };
+  double near, at, near2, at2;
+  const double y = search(p, near, at);
+  if (std::isnan(y) || at == p || near == (log_p ? 0.0 : 1.0)) return y;
+  const double e = 32.0 * std::numeric_limits<double>::epsilon() * std::fabs(p);
+  return (lower_tail ? near >= p - e : near <= p + e) ? search(near, near2, at2) : y;
 }
 
-// Quantile defined by the distribution function itself, on the requested scale, from a nearby
-// candidate x: the smallest v whose cdf(v) reaches p within a relative tolerance of 64 epsilons.
-// When a later v attains p exactly it is preferred, so that the quantile inverts cdf wherever cdf
-// changes. A correct candidate costs two evaluations of cdf. With keep = true (x is known better than
-// the rounding of cdf allows) x is replaced only by a v that attains p exactly.
-template <typename Cdf>
-inline double refine_quantile(double x, double p, bool lower_tail, bool log_p, double v_max,
-                              bool keep, const Cdf& cdf) {
-  if (!std::isfinite(x) || is_end_prob(p, log_p)) return x;
-  double f = 0.0;
-  if (keep) {
-    const double v = smallest_reaching(x, p, lower_tail, v_max, cdf, f);
-    return (!std::isnan(v) && f == p) ? v : x;
-  }
-  const double e = 64.0 * std::numeric_limits<double>::epsilon();
-  // An upper-tail probability within rounding of 1 has no room for the tolerance
-  double target = p;
-  if (lower_tail) target = log_p ? p * (1.0 + e) : p * (1.0 - e);
-  else if (log_p) target = p * (1.0 - e);
-  else if (1.0 - p > 32.0 * e) target = p * (1.0 + e);
-  const double v = smallest_reaching(x, target, lower_tail, v_max, cdf, f);
-  if (std::isnan(v)) return x;
-  if (v >= v_max || (lower_tail ? f >= p : f <= p)) return v;
-  const double exact = smallest_reaching(v + 1.0, p, lower_tail, v_max, cdf, f);
-  return (!std::isnan(exact) && f == p) ? exact : v;
+// Standard normal quantile of the probability exp(lp) < 1 of the lower or upper tail, by the rational
+// approximation 26.2.23 of Abramowitz and Stegun (absolute error below 4.5e-4). It only supplies starting
+// points of integer searches; it is thread-safe, unlike the R API.
+inline double normal_quantile_start(double lp, bool lower_tail) noexcept {
+  const bool small = lp < -0.6931471805599453;
+  const double t = std::sqrt(-2.0 * (small ? lp : log1m_exp(lp)));
+  const double z = t - (2.515517 + t * (0.802853 + t * 0.010328))
+    / (1.0 + t * (1.432788 + t * (0.189269 + t * 0.001308)));
+  return (small == lower_tail) ? -z : z;
 }
 
 // Non-integer test with the tolerance of the density functions of base R

@@ -170,17 +170,40 @@ restricting the sign of \eqn{r}{r}.
 }
 \section{Numerical evaluation}{
 
-Probabilities are computed on the log scale. \code{pqpd2} adds the probabilities
-of the requested tail, scaled by the largest one and with compensated
-summation, so that an upper tail is not obtained as \code{1 - F(q)}; the
-logarithm of a probability near 1 is computed from the opposite tail.
-\code{qqpd2} returns the smallest
-integer \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a relative
-tolerance of 64 machine epsilons, where \eqn{F}{F} is evaluated by \code{pqpd2} with
-the same \code{lower.tail} and \code{log.p}. As in base R, \code{pqpd2} uses
+\emph{Mass function.} With \eqn{n}{n} = \code{size}, \eqn{p}{p} = \code{prob},
+\eqn{q = 1 - p}{q = 1 - p} and \eqn{t = s + r}{t = s + r}, let
+\eqn{A_1 = p + y s}{A1 = p + y s}, \eqn{A_2 = q + (n - y) s}{A2 = q + (n - y) s},
+\eqn{A = 1 + n s}{A = 1 + n s}, and let \eqn{M_1, M_2, M}{M1, M2, M} be the same
+expressions with \eqn{t}{t} in the place of \eqn{s}{s}. For
+\eqn{r \ge 0}{r >= 0} and \eqn{0 < y < n}{0 < y < n} the logarithm of the mass
+function is evaluated as
+\deqn{\log P(y) = \log\left\{p q \sqrt{\frac{n M A}{2 \pi y (n - y) M_1 M_2
+A_1 A_2}}\right\} - E(y) + R(y),}{log P(y) = log(p q sqrt(n M A / (2 pi y (n - y) M1 M2 A1 A2))) - E(y) + R(y),}
+\deqn{E(y) = D(y, n M_1/M) + D(n - y, n M_2/M) + \{D(A_1, A M_1/M) + D(A_2, A
+M_2/M)\}/r,}{E(y) = D(y, n M1/M) + D(n - y, n M2/M) + (D(A1, A M1/M) + D(A2, A M2/M))/r,}
+where \eqn{D(x, m) = x \log(x/m) + m - x \ge 0}{D(x, m) = x log(x/m) + m - x >= 0},
+\eqn{E}{E} is zero at \eqn{y = n p}{y = n p}, and \eqn{R}{R} collects remainders of
+Stirling's formula. The form is continuous at \eqn{r = 0}{r = 0}, and
+\eqn{r < 0}{r < 0} is replaced by the equivalent parameters
+\eqn{(s + r, -r)}{(s + r, -r)}. The terms \eqn{A, A_1, \ldots, M_2}{A, A1, ..., M2}
+are computed in extended precision, so that they keep their accuracy next to the
+boundary of the parameter space. If \eqn{A}{A}, \eqn{A_1}{A1} or
+\eqn{A_2}{A2} is not positive, which requires a negative \eqn{s}{s} in these
+parameters, the product of the factors is evaluated instead. The error of
+\eqn{\log P(y)}{log P(y)} relative to \eqn{1 + |\log P(y)|}{1 + |log P(y)|} was
+measured on about 157,000 parameter sets, some with a factor as small as 1e-14: the
+maximum was 3.1e-15 with the first form and 9.7e-14 with the product. Membership of
+the parameter space is decided by the exact sign of each factor.
+
+\emph{Tail sums and quantiles.} \code{pqpd2} adds the probabilities of the side whose
+total is at most 1/2, relative to the largest one and with compensated
+summation; the other side is its complement, so that a small upper tail is not
+obtained as \code{1 - F(q)}. \code{qqpd2} returns the smallest integer \eqn{y}{y} with
+\eqn{F(y) \ge p}{F(y) >= p}, up to a relative tolerance of 64 unit roundoffs
+(32 machine epsilons), where \eqn{F}{F} is evaluated by \code{pqpd2} with the same
+\code{lower.tail} and \code{log.p}; it is monotone in \code{p}. As in base R, \code{pqpd2} uses
 \code{floor(q + 1e-7)}, so that a value just below an integer, such as
-\code{2.9999999999}, is treated as that integer. Both functions add at most
-\code{size + 1} probabilities per value.
+\code{2.9999999999}, is treated as that integer. The cost is proportional to \code{size}.
 }
 
 \section{Random generation}{

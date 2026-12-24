@@ -58,7 +58,9 @@ test_that("Mirror boundary phi = 1 - beta (beta < 0) and the Poisson point are n
     expect_lt(max(abs(plkd(0:30, 3, 1.7 * (1 + k * eps), -0.7) -
                         pnbinom(0:30, size = 3 / 0.7, mu = 3))), 1e-12)
   }
-  expect_identical(lagrangedist:::lkd_deriv_test_cpp(3L, 5, 1 - eps, 0, truncate = TRUE)$t.used, -1L)
+  # One ulp below the boundary the support is finite and ends beyond the int range
+  expect_identical(lagrangedist:::lkd_deriv_test_cpp(3L, 5, 1, 0, truncate = TRUE)$t.used, -1L)
+  expect_gt(lagrangedist:::lkd_deriv_test_cpp(3L, 5, 1 - eps, 0, truncate = TRUE)$t.used, 2^31 - 3)
 })
 
 test_that("Huge finite supports are evaluated in bounded memory", {
@@ -191,19 +193,17 @@ test_that("Log-product is exact for a subnormal step and for a last factor far b
   expect_equal(d, c(-8000470.59799744083, -8183884.64579151955), tolerance = 1e-14)
 })
 
-test_that("Counts beyond the int range give NaN with a warning unless the answer is exact", {
-  expect_warning(p <- plkd(9e14, 1e15, 0.5, 0, truncate = TRUE), "NaNs produced")
+test_that("Counts beyond the int range are evaluated", {
+  # Reference values with 50-digit arithmetic (mpmath); the truncated ones are below 1e-300
+  expect_identical(plkd(9e14, 1e15, 0.5, 0, truncate = TRUE), 0)
+  expect_identical(dlkd(10, 1e15, 0.5, 0, truncate = TRUE), 0)
+  expect_equal(plkd(3e9, 1e9, 1e9, 0, lower.tail = FALSE), 0.046812209289307806554, tolerance = 1e-13)
+  expect_equal(dlkd(3e9, 3e9, 1, 0), 7.2836562037448700202e-6, tolerance = 1e-13)
+  expect_equal(dzilkd(3e9, 3e9, 1, 0, 0.2), 0.8 * 7.2836562037448700202e-6, tolerance = 1e-13)
+  expect_identical(qlkd(c(0.5, 1e-12), 1e10, 1, 0, lower.tail = FALSE), c(1e10, 10000703456))
+  # The spacing of doubles exceeds the standard deviation of the count
+  expect_warning(p <- plkd(1e300, 1e300, 1, 0), "NaNs produced")
   expect_true(is.nan(p))
-  expect_warning(p <- plkd(3e9, 1e9, 1e9, 0, lower.tail = FALSE), "NaNs produced")
-  expect_true(is.nan(p))
-  expect_warning(d <- dlkd(3e9, 3e9, 1, 0), "NaNs produced")
-  expect_true(is.nan(d))
-  expect_warning(d <- dlkd(10, 1e15, 0.5, 0, truncate = TRUE), "NaNs produced")
-  expect_true(is.nan(d))
-  expect_warning(d <- dzilkd(3e9, 3e9, 1, 0, 0.2), "NaNs produced")
-  expect_true(is.nan(d))
-  expect_warning(x <- qlkd(c(0.5, 1e-12), 1e10, 1, 0, lower.tail = FALSE), "NaNs produced")
-  expect_true(all(is.nan(x)))
   # Mass above the range underflows to 0, or the support ends before q
   expect_identical(plkd(1e300, c(3, 3, 5), c(1.7, 2.12, 0.5), c(-0.7, 1 - 1 / 2.12, 0),
                         lower.tail = FALSE, truncate = TRUE), c(0, 0, 0))

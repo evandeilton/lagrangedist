@@ -105,32 +105,93 @@
 #' `truncate = TRUE` in this region.
 #'
 #' @section Numerical evaluation:
-#' Probabilities are computed on the log scale. The product in the mass function
-#' is evaluated through log-gamma functions, an Euler-Maclaurin expansion or
-#' direct summation, depending on its length and sign pattern, and
-#' \eqn{\psi(\beta)}{psi(beta)} through its Taylor series near \eqn{\beta =
-#' 0}{beta = 0}. `plkd` adds probabilities scaled by the largest one, with
-#' compensated summation, and stops when a bound on the remaining tail is
-#' negligible. A small upper tail is summed directly, or obtained as \eqn{\{1 -
-#' P(0)\} - \sum_{k=1}^{q} P(k)}{(1 - P(0)) - sum_{k=1}^q P(k)} when that
-#' subtraction is accurate, and the logarithm of a probability near 1 is
-#' computed from the opposite tail. Relative accuracy is then that of the mass
-#' function, whose logarithm has an error of a few units in the last place of
-#' its largest term. It is lower for a logarithm near 0 when \eqn{\phi}{phi} is
-#' of the order of 1000 or more and the upper sum would need more than about 1e5
-#' terms. A lower-tail logarithm close to zero is computed from the upper tail,
-#' which takes more terms, and more time, for a heavy tail. `qlkd` returns the
-#' smallest integer \eqn{y}{y} with \eqn{F(y) \ge p}{F(y) >= p}, up to a
-#' relative tolerance of 64 machine epsilons, where \eqn{F}{F} is evaluated by
-#' `plkd` with the same `lower.tail` and `log.p`; it therefore inverts `plkd` at
-#' every `q` where the computed probability differs from that at `q - 1` by more
-#' than rounding error. For `mu >= 1000` and a lower-tail `p` above 0.99 that
-#' `plkd` does not attain, the upper tail, which is more accurate there,
-#' determines the quantile. As in base R, `plkd` uses `floor(q + 1e-7)`, so that
-#' a value just below an integer, such as `2.9999999999`, is treated as that
-#' integer. Counts are handled as integers: when a result depends on counts
-#' above `.Machine$integer.max`, or needs a sum too long to evaluate, it is
-#' `NaN` (`NA` for `rlkd`) with a warning.
+#' *Mass function.* With \eqn{w = \sqrt{(1 - \beta)/\phi}}{w = sqrt((1 - beta)/phi)},
+#' \eqn{a = \mu w}{a = mu w}, \eqn{b = 1 - \beta - w}{b = 1 - beta - w},
+#' \eqn{A = a + b y}{A = a + b y} and \eqn{M = A + \beta y}{M = A + beta y}, the
+#' logarithm of the mass function is evaluated for \eqn{y \ge 1}{y >= 1} as
+#' \deqn{\log P(y) = \log\frac{a}{\sqrt{2 \pi y M A}} - J(y) - s(y) -
+#' s(A/\beta) + s(M/\beta),}{log P(y) = log(a / sqrt(2 pi y M A)) - J(y) - s(y) - s(A/beta) + s(M/beta),}
+#' \deqn{J(y) = D(y, M) + D\{A, (1 - \beta) M\}/\beta, \qquad D(x, m) = x
+#' \log(x/m) + m - x \ge 0,}{J(y) = D(y, M) + D(A, (1 - beta) M)/beta, D(x, m) = x log(x/m) + m - x >= 0,}
+#' where \eqn{s}{s} is the remainder of Stirling's formula for
+#' \eqn{\log\Gamma(x + 1)}{log Gamma(x + 1)}. For \eqn{\beta < 0}{beta < 0} the
+#' equivalent parameter \eqn{-\beta/(1 - \beta)}{-beta/(1 - beta)}, in
+#' \eqn{(0, 1)}{(0, 1)}, is used with the same \eqn{\mu}{mu} and
+#' \eqn{\phi}{phi}. For \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)}
+#' all terms of \eqn{-\log P(y)}{-log P(y)} are nonnegative, so that none
+#' cancel, and for smaller \eqn{\phi}{phi} \eqn{A}{A} is computed in extended
+#' precision. The cost does not depend on \eqn{y}{y}. For 40,000 parameter sets
+#' with means from 1e-12 to 1e10, counts up to 4e15 and
+#' \eqn{\phi/\phi_{\min}}{phi/phi_min} from 1e-4 to 1e16, the error of
+#' \eqn{\log P(y)}{log P(y)} was below 3e-15 times
+#' \eqn{1 + |\log P(y)| + \log(1 + y)}{1 + |log P(y)| + log(1 + y)}. Above 1e60,
+#' \eqn{y}{y}, \eqn{\mu}{mu} and \eqn{\beta}{beta} are scaled by a power of 2, which
+#' multiplies \eqn{A}{A}, \eqn{M}{M} and \eqn{J}{J} by the same factor, and
+#' \eqn{\log a = \log\mu + \log w}{log a = log mu + log w} is used where
+#' \eqn{a}{a} overflows; the same accuracy was measured on 5,631 parameter sets
+#' with means from 1e150 to 1e308. A value below the range of double precision is
+#' `-Inf`.
+#'
+#' *Support.* For \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)} the support
+#' is \eqn{0, \ldots, x_{\max}}{0, ..., x_max}. With \eqn{\beta \ge 0}{beta >= 0},
+#' after the change of parameter above, a count
+#' \eqn{m > \max(\mu, 1)}{m > max(mu, 1)} belongs to it if and only if
+#' \deqn{\phi > (1 - \beta) \left\{\frac{m - \mu}{\beta + (1 - \beta) m}\right\}^2.}{phi > (1 - beta) ((m - mu) / (beta + (1 - beta) m))^2.}
+#' The comparison is made in exact arithmetic on the supplied values, without a
+#' tolerance; at equality the mass at \eqn{m}{m} is zero, and \eqn{m}{m} is
+#' outside the support. The right side increases with \eqn{m}{m}, so
+#' \eqn{x_{\max}}{x_max} is found by bisection. It is exact up to
+#' \eqn{2^{53}}{2^53}; above, it is the rounded solution of the equation, and at least
+#' \eqn{\lfloor \mu \rfloor}{floor(mu)}. With `truncate = TRUE` the probabilities are divided by
+#' their sum. They are continuous in the parameters, but change quickly where a
+#' count enters the support if \eqn{\phi}{phi} is small.
+#'
+#' *Tail sums.* `plkd` adds the probabilities of one side, from the mode outward
+#' when that side contains it, relative to the largest one. A side with
+#' probability at most 3/4 is summed and the other is its complement. For
+#' \eqn{y > \mu}{y > mu},
+#' \deqn{\frac{P(y + 1)}{P(y)} \le e^{-J'(y)} < 1, \qquad \sum_{k > y} P(k) \le
+#' \frac{P(y)}{e^{J'(y)} - 1},}{P(y + 1)/P(y) <= exp(-J'(y)) < 1, sum_{k > y} P(k) <= P(y) / (exp(J'(y)) - 1),}
+#' and the sum stops when this bound, or its analogue for
+#' \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)} or for the lower side, is
+#' below 1e-17 of the sum. Long ranges are divided into blocks of
+#' \eqn{2^m}{2^m} counts, each added with a 16-point Gaussian rule for equally
+#' spaced points whose error bound is also kept below 1e-17 of the sum. The
+#' number of evaluations therefore grows slowly with the length of the range: it
+#' was about 1,200 for a support of 1.9e10 counts. In 6,012 comparisons with
+#' sums in high-precision arithmetic, with means up to 3e6 and
+#' \eqn{\phi/\phi_{\min}}{phi/phi_min} from 1e-4 to 1e16, the largest error of a
+#' log-probability was 1.9e-15 times one plus its absolute value, and it was 4e-16
+#' in 1,120 comparisons with \eqn{\beta}{beta} from -1e10 to -1e300. When one count
+#' of a truncated law has probability above 1/2, its logarithm is
+#' \eqn{-\log(1 + r)}{-log(1 + r)}, with \eqn{r}{r} the sum of the other
+#' probabilities relative to it, and is accurate also when it is close to 0.
+#'
+#' *Quantiles.* `qlkd` returns the smallest integer \eqn{y}{y} with
+#' \eqn{F(y) \ge p}{F(y) >= p}, up to a relative tolerance of 64 unit roundoffs
+#' (32 machine epsilons), where \eqn{F}{F} is evaluated by `plkd` with the same
+#' `lower.tail` and `log.p`. It is monotone in `p` and inverts `plkd` at every
+#' `q` where the computed probability differs from that at `q - 1` and is not
+#' 0 or 1. As in base R, `plkd` uses `floor(q + 1e-7)`, so that a value just below an
+#' integer, such as `2.9999999999`, is treated as that integer.
+#'
+#' *Limits.* Counts are handled in double precision. Above \eqn{2^{53}}{2^53},
+#' where consecutive integers are not representable, a tail probability is that of
+#' a rounded count, and a truncated law can be normalized only if its standard
+#' deviation spans several doubles at the mean. For 2,000 laws with means from 2^53 to
+#' 2^140 and \eqn{\beta}{beta} from -3 to 0.6, the absolute error of
+#' \eqn{\log P(y)}{log P(y)} was at most 6e-11 for standard deviations of up to 100
+#' spacings of doubles, 5e-12 from 100 to 1,000, 1e-12 from 1,000 to 10,000 and 1e-13
+#' beyond; below 12 spacings the result can be `NaN`, and below 2 it always was.
+#'
+#' The result is `NaN` with a warning when the parameters are invalid, when
+#' \eqn{\mu \sqrt{(1 - \beta)/\phi}}{mu sqrt((1 - beta)/phi)} overflows
+#' (\eqn{\mu}{mu} above 1e154 with a small \eqn{\phi}{phi}, for example), the law
+#' is truncated or a distribution function is requested, and the count is not outside
+#' the support, or when a sum cannot be resolved, because the standard deviation is too
+#' small for the spacing of doubles or because 5e6 evaluations do not bring its
+#' bound below the limit. Long computations can be interrupted. `rlkd` returns integers, and `NA`
+#' with a warning for a draw above `.Machine$integer.max`.
 #'
 #' @section Random generation:
 #' `rlkd` draws one 64-bit seed from the R random number generator and gives

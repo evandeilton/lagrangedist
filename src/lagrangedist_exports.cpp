@@ -64,10 +64,12 @@ NumericVector dqpd2_cpp(const NumericVector& x,
   int non_int_flag = 0;
   int nan_domain_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
   #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag) if(n_threads > 1 && m > 512)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     const double xi = px[i];
     const int ni = psz[i];
     const double pi = pp[i];
@@ -103,6 +105,7 @@ NumericVector dqpd2_cpp(const NumericVector& x,
     pout[i] = log_p ? lp : std::exp(lp);
   }
 
+  scope.finish();
   warn_nonint(x, non_int_flag);
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
   return out;
@@ -130,18 +133,27 @@ NumericVector pqpd2_cpp(const NumericVector& q,
 
   int nan_domain_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_domain_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_domain_flag) if(n_threads > 1 && m > 256)
+  #endif
+  {
+  qpd2::LawCache cache;
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     if (ISNAN(pq[i]) || psz[i] == NA_INTEGER || ISNAN(pp[i]) || ISNAN(ps[i]) || ISNAN(pr[i])) {
       pout[i] = NA_REAL;
       continue;
     }
-    pout[i] = qpd2::qpd2_cdf_scalar(pq[i], psz[i], pp[i], ps[i], pr[i], lower_tail, log_p);
+    pout[i] = cache.get(psz[i], pp[i], ps[i], pr[i]).cdf(pq[i], lower_tail, log_p);
     if (std::isnan(pout[i])) nan_domain_flag = 1;
   }
+  }
 
+  scope.finish();
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid QPD-II/QBD-II parameters)");
   return out;
 }
@@ -168,19 +180,28 @@ NumericVector qqpd2_cpp(const NumericVector& p,
 
   int nan_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  {
+  qpd2::LawCache cache;
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     if (ISNAN(p_in[i]) || psz[i] == NA_INTEGER || ISNAN(pp[i]) || ISNAN(ps[i]) || ISNAN(pr[i])) {
       pout[i] = NA_REAL;
       continue;
     }
-    const double val = qpd2::qpd2_quantile_scalar(p_in[i], psz[i], pp[i], ps[i], pr[i], lower_tail, log_p);
+    const double val = cache.get(psz[i], pp[i], ps[i], pr[i]).quantile(p_in[i], lower_tail, log_p);
     if (std::isnan(val)) nan_flag = 1;
     pout[i] = val;
   }
+  }
 
+  scope.finish();
   if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
@@ -226,6 +247,7 @@ IntegerVector rqpd2_cpp(int n_draws,
     const double* pu1 = u1.begin();
     const double* pu2 = u2.begin();
     int* pout = out.begin();
+    const detail::InterruptScope scope;
     for (const auto& set : sets) {
       const int ni = (is_scalar && size[0] == NA_INTEGER) ? -1 : static_cast<int>(set.first[0]);
       const double pi = set.first[1], si = set.first[2], ri = set.first[3];
@@ -245,6 +267,7 @@ IntegerVector rqpd2_cpp(int n_draws,
       #endif
       for (int k = 0; k < m; ++k) pout[idx[k]] = tbl.draw(pu1[idx[k]], pu2[idx[k]]);
     }
+    scope.finish();
     if (na_flag) Rf_warning("NAs produced");
     return out;
   }
@@ -259,10 +282,12 @@ IntegerVector rqpd2_cpp(int n_draws,
   int* pout = out.begin();
   int na_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
   #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
   #endif
   for (int i = 0; i < n_draws; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     const int ni = psz[i % ns];
     const double pi = pp[i % np];
     const double si = ps[i % n_s];
@@ -279,6 +304,7 @@ IntegerVector rqpd2_cpp(int n_draws,
     }
   }
 
+  scope.finish();
   if (na_flag) Rf_warning("NAs produced");
   return out;
 }
@@ -298,8 +324,7 @@ bool lkd_outside_domain_cpp(double m, const NumericVector& a, const NumericVecto
     const double mui = mu[i % nm], phii = phi[i % nf], betai = beta[i % nb];
     // Missing, invalid and point-mass cases have their own results
     if (!lkd::valid_params(mui, phii, betai) || lkd::is_point_mass(mui, phii)) return false;
-    const double w = std::sqrt((1.0 - betai) / phii);
-    return lkd::xmax_support(mui * w, 1.0 - betai - w, betai) >= 0;
+    return !lkd::Law(mui, phii, betai, false).proper;
   };
   // Scalar parameters are checked once
   const bool scalar = nm == 1 && nf == 1 && nb == 1;
@@ -334,10 +359,17 @@ NumericVector dlkd_cpp(const NumericVector& x,
   int nan_domain_flag = 0;
   int nan_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
+  #endif
+  {
+  lkd::LawCache cache(truncate, t_cap);
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     const double xi = px[i];
     const double mui = pmu[i];
     const double phii = pphi[i];
@@ -362,20 +394,13 @@ NumericVector dlkd_cpp(const NumericVector& x,
       continue;
     }
     const double rx = std::nearbyint(xi);
-    double lp;
-    if (lkd::is_point_mass(mui, phii)) {
-      lp = (rx == 0.0) ? 0.0 : R_NegInf;
-    } else if (rx > lkd::kMaxCount) { // counts are stored as int
-      lp = std::log(lkd::prob_beyond_range(mui, phii, betai, truncate, t_cap));
-    } else if (truncate) {
-      lp = lkd::eval_trunc_orth(static_cast<int>(rx), mui, phii, betai, 0, t_cap).ll_trunc;
-    } else {
-      lp = lkd::logpmf_orth(static_cast<int>(rx), mui, phii, betai);
-    }
+    const double lp = cache.logpmf(rx, mui, phii, betai);
     if (std::isnan(lp)) nan_flag = 1;
     pout[i] = log_p ? lp : std::exp(lp);
   }
+  }
 
+  scope.finish();
   warn_nonint(x, non_int_flag);
   if (nan_domain_flag) Rf_warning("NaNs produced (invalid LKD parameters)");
   if (nan_flag) Rf_warning("NaNs produced");
@@ -403,19 +428,29 @@ NumericVector plkd_cpp(const NumericVector& q,
   double* pout = out.begin();
   int nan_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  {
+  lkd::LawCache cache(truncate, t_cap);
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     if (ISNAN(pq[i]) || ISNAN(pmu[i]) || ISNAN(pphi[i]) || ISNAN(pbeta[i])) {
       pout[i] = NA_REAL;
       continue;
     }
-    const double val = lkd::lkd_cdf_scalar(pq[i], pmu[i], pphi[i], pbeta[i], lower_tail, log_p, truncate, t_cap);
+    const double val = lkd::valid_params(pmu[i], pphi[i], pbeta[i])
+      ? lkd::law_cdf(cache.get(pmu[i], pphi[i], pbeta[i]), pq[i], lower_tail, log_p) : R_NaN;
     if (std::isnan(val)) nan_flag = 1;
     pout[i] = val;
   }
+  }
 
+  scope.finish();
   if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
@@ -441,19 +476,29 @@ NumericVector qlkd_cpp(const NumericVector& p,
   double* pout = out.begin();
   int nan_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  {
+  lkd::LawCache cache(truncate, t_cap);
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     if (ISNAN(pin[i]) || ISNAN(pmu[i]) || ISNAN(pphi[i]) || ISNAN(pbeta[i])) {
       pout[i] = NA_REAL;
       continue;
     }
-    const double val = lkd::lkd_quantile_scalar(pin[i], pmu[i], pphi[i], pbeta[i], lower_tail, log_p, truncate, t_cap);
+    const double val = lkd::valid_params(pmu[i], pphi[i], pbeta[i]) && lkd::valid_prob(pin[i], log_p)
+      ? lkd::law_quantile(cache.get(pmu[i], pphi[i], pbeta[i]), pin[i], lower_tail, log_p, truncate) : R_NaN;
     if (std::isnan(val)) nan_flag = 1;
     pout[i] = val;
   }
+  }
 
+  scope.finish();
   if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
@@ -481,10 +526,12 @@ IntegerVector rlkd_cpp(int n_draws,
   int* pout = out.begin();
   int na_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
   #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
   #endif
   for (int i = 0; i < n_draws; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     const double mui = pmu[i % nmu];
     const double phii = pphi[i % nphi];
     const double betai = pbeta[i % nbeta];
@@ -509,6 +556,7 @@ IntegerVector rlkd_cpp(int n_draws,
     if (pout[i] == NA_INTEGER) na_flag = 1;
   }
 
+  scope.finish();
   if (na_flag) Rf_warning("NAs produced");
   return out;
 }
@@ -539,10 +587,17 @@ NumericVector dzilkd_cpp(const NumericVector& x,
   double* pout = out.begin();
   int non_int_flag = 0, nan_flag = 0, range_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_flag,range_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_flag,range_flag) if(n_threads > 1 && m > 512)
+  #endif
+  {
+  lkd::LawCache cache(truncate, t_cap);
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     const double xi = px[i];
     if (ISNAN(xi) || ISNAN(pmu[i]) || ISNAN(pphi[i]) || ISNAN(pbeta[i]) || ISNAN(ppi[i])) {
       pout[i] = NA_REAL;
@@ -563,12 +618,12 @@ NumericVector dzilkd_cpp(const NumericVector& x,
       continue;
     }
     const double rx = std::nearbyint(xi);
-    const double lp = (rx > lkd::kMaxCount && !lkd::is_point_mass(pmu[i], pphi[i])) // counts are stored as int
-      ? std::log1p(-ppi[i]) + std::log(lkd::prob_beyond_range(pmu[i], pphi[i], pbeta[i], truncate, t_cap))
-      : lkd::zilkd_logpmf_scalar(static_cast<int>(std::min(rx, double(lkd::kMaxCount))), pmu[i], pphi[i], pbeta[i], ppi[i], truncate, t_cap);
+    const double lp = lkd::zi_logpmf(cache.get(pmu[i], pphi[i], pbeta[i]), rx, ppi[i]);
     if (std::isnan(lp)) range_flag = 1;
     pout[i] = log_p ? lp : std::exp(lp);
   }
+  }
+  scope.finish();
   warn_nonint(x, non_int_flag);
   if (nan_flag) Rf_warning("NaNs produced (invalid ZILKD parameters)");
   if (range_flag) Rf_warning("NaNs produced");
@@ -591,18 +646,28 @@ NumericVector pzilkd_cpp(const NumericVector& q,
   if (m == 0) return out;
   int nan_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  {
+  lkd::LawCache cache(truncate, t_cap);
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     if (ISNAN(q[i]) || ISNAN(mu[i]) || ISNAN(phi[i]) || ISNAN(beta[i]) || ISNAN(pi[i])) {
       out[i] = NA_REAL;
       continue;
     }
-    const double val = lkd::zilkd_cdf_scalar(q[i], mu[i], phi[i], beta[i], pi[i], lower_tail, log_p, truncate, t_cap);
+    const double val = lkd::valid_params(mu[i], phi[i], beta[i]) && lkd::valid_weight(pi[i])
+      ? lkd::zi_cdf(cache.get(mu[i], phi[i], beta[i]), q[i], pi[i], lower_tail, log_p) : R_NaN;
     if (std::isnan(val)) nan_flag = 1;
     out[i] = val;
   }
+  }
+  scope.finish();
   if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
@@ -623,18 +688,28 @@ NumericVector qzilkd_cpp(const NumericVector& p,
   if (m == 0) return out;
   int nan_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #endif
+  {
+  lkd::LawCache cache(truncate, t_cap);
+  #ifdef _OPENMP
+  #pragma omp for schedule(static)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     if (ISNAN(p[i]) || ISNAN(mu[i]) || ISNAN(phi[i]) || ISNAN(beta[i]) || ISNAN(pi[i])) {
       out[i] = NA_REAL;
       continue;
     }
-    const double val = lkd::zilkd_quantile_scalar(p[i], mu[i], phi[i], beta[i], pi[i], lower_tail, log_p, truncate, t_cap);
+    const double val = lkd::valid_params(mu[i], phi[i], beta[i]) && lkd::valid_weight(pi[i]) && lkd::valid_prob(p[i], log_p)
+      ? lkd::zi_quantile(cache.get(mu[i], phi[i], beta[i]), p[i], pi[i], lower_tail, log_p, truncate) : R_NaN;
     if (std::isnan(val)) nan_flag = 1;
     out[i] = val;
   }
+  }
+  scope.finish();
   if (nan_flag) Rf_warning("NaNs produced");
   return out;
 }
@@ -661,10 +736,12 @@ IntegerVector rzilkd_cpp(int n_draws,
   int* pout = out.begin();
   int na_flag = 0;
 
+  const detail::InterruptScope scope;
   #ifdef _OPENMP
   #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
   #endif
   for (int i = 0; i < n_draws; ++i) {
+    if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
     const double mui = pmu[i % nmu];
     const double phii = pphi[i % nphi];
     const double betai = pbeta[i % nbeta];
@@ -686,6 +763,7 @@ IntegerVector rzilkd_cpp(int n_draws,
     if (pout[i] == NA_INTEGER) na_flag = 1;
   }
 
+  scope.finish();
   if (na_flag) Rf_warning("NAs produced");
   return out;
 }
@@ -713,7 +791,9 @@ List qpd2_deriv_test_cpp(int y, int n, double p, double s, double r) {
 // [[Rcpp::export]]
 List lkd_deriv_test_cpp(int y, double mu, double phi, double beta, bool truncate = false, int t_cap = -1) {
   if (truncate) {
+    const detail::InterruptScope interrupts;
     lkd::TruncEval tv = lkd::eval_trunc_orth(y, mu, phi, beta, 2, t_cap);
+    interrupts.finish();
     return List::create(
       _["valid"] = tv.valid, _["ll"] = tv.ll_trunc, _["t.used"] = tv.t_used,
       _["log.Kt"] = tv.log_Kt, _["mu.t"] = tv.mu_t, _["var.t"] = tv.var_t,
@@ -735,4 +815,15 @@ List lkd_deriv_test_cpp(int y, double mu, double phi, double beta, bool truncate
       d.h_mubeta, d.h_phibeta, d.h_betabeta
     ).begin())
   );
+}
+
+// Rate derivative J'(y), support end, normalizer, moments, number of terms and truncation bound
+// [[Rcpp::export]]
+List lkd_law_test_cpp(double y, double mu, double phi, double beta, int t_cap = -1) {
+  const lkd::Law law(mu, phi, beta, true, t_cap);
+  double jp = NA_REAL, mean, var;
+  law.moments(mean, var);
+  if (!law.k.degenerate && y >= 1.0) jp = law.k.rate_d1(law.k.point(y));
+  return List::create(_["J.prime"] = jp, _["support.end"] = law.xm, _["log.Z"] = law.log_z,
+                      _["mean"] = mean, _["var"] = var, _["terms"] = law.terms, _["err"] = law.err);
 }
