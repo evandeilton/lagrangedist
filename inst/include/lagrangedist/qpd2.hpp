@@ -281,8 +281,8 @@ inline FactorSums factor_sums(double B, double r, int m, int order) noexcept {
   const auto index = [up, dN](double i) { return up ? i + 1.0 : dN - i; };
   // Both O(1) forms cost about as much as 32 factors
   if (N > 32 && h > 0.0 && B <= h * dN) {
-    // With z = B/h, the sums over i >= 1 of 1/(z + i), i/(z + i) and their squares through digamma and
-    // trigamma. For z <= N the differences lose a factor of at most 1/(3/2 - 2 log 2) = 9.
+    // Sums over i >= 1 of 1/(z + i), i/(z + i) and their squares, z = B/h, through digamma and trigamma. For z <= N
+    // the subtraction from N - 1 loses a factor of at most 8.9, the digamma difference about 35 log N roundoffs (first order).
     const double z = B / h;
     const double u0 = detail::digamma_cpp(z + dN) - detail::digamma_cpp(z + 1.0), u1 = (dN - 1.0) - z * u0;
     s.add(B, index(0.0), 1.0, order);
@@ -299,7 +299,7 @@ inline FactorSums factor_sums(double B, double r, int m, int order) noexcept {
   }
   int i = 0;
   // Blocks of 2^e factors by the 16-point rule. The pole of the terms is at least 3 half-lengths from the center
-  // of a block, so the error is of order (3 + sqrt(8))^-32 = 3e-25.
+  // of a block: the relative truncation error is at most 1.9e-24 for the sum of 1/f and 2.2e-19 for all five sums.
   for (int e = 30; e >= 5 && N > 32; --e) {
     if (N - i < (1 << e)) continue;
     const lkd::BlockRule& rule = lkd::block_rule(e);
@@ -324,12 +324,16 @@ inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
   out.ll = -std::numeric_limits<double>::infinity();
 
   if (n < 1 || y < 0 || y > n || !(p > 0.0 && p < 1.0)) return out;
+  // Factors up to n s + n r are formed: beyond the range of doubles the sums cannot be trusted
+  const double ns = static_cast<double>(n) * s, nr = static_cast<double>(n) * r;
+  if (!std::isfinite(ns) || !std::isfinite(nr) || !std::isfinite(ns + nr)) return out;
   if (check_full_support && !check_qpd2_full_domain(n, p, s, r)) return out;
 
   const DD pd{p, 0.0}, qd = detail::two_sum(1.0, -p), one{1.0, 0.0};
   const double q = qd.h, dn = static_cast<double>(n), dy = static_cast<double>(y), z = dn - dy;
 
   const double ll = qpd2_logpmf_scalar(y, n, p, s, r, false);
+  if (std::isnan(ll)) return out; // no derivative is reported without the value
   double dp = 0.0, ds = 0.0, dr = 0.0;
   double dpp = 0.0, dps = 0.0, dpr = 0.0, dss = 0.0, dsr = 0.0, drr = 0.0;
 
@@ -372,7 +376,8 @@ inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
 // Exact O(n) canonical 3x3 Fisher information matrix I_can (Theorem 5(b))
 inline arma::mat33 qpd2_canonical_fisher_scalar(int n, double p, double s, double r) noexcept {
   arma::mat33 I(arma::fill::zeros);
-  if (!check_qpd2_full_domain(n, p, s, r)) {
+  // Outside the space, or with n s + n r beyond the range of doubles, no count has a derivative
+  if (law_kind(n, p, s, r) != LawKind::regular) {
     I.fill(std::numeric_limits<double>::quiet_NaN());
     return I;
   }

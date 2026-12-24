@@ -437,6 +437,17 @@ test_that("QPD-II derivatives are accurate next to the boundary of the parameter
   expect_equal(d$grad, c(0.063132736722091500, -2, -1), tolerance = 1e-13)
 })
 
+test_that("QPD-II derivatives are not valid where size * s + size * r exceeds the largest double", {
+  f <- lagrangedist:::qpd2_deriv_test_cpp
+  # size * r and the sum overflow with size * s finite; the log-probability is NaN there
+  expect_false(f(1L, 10L, 0.3, 1.6e307, 1.6e307)$valid)
+  expect_false(f(1L, 10L, 0.3, 0, 1e308)$valid)
+  expect_true(all(is.nan(f(1L, 10L, 0.3, 1.6e307, 1.6e307)$fisher)))
+  # the rounded size * s + size * r equals the largest double: the log-probability is NaN
+  expect_false(f(0L, 3L, 0x1.8e0c8b9c60a2fp-390, 0x1.1e5fd17aaaaaap+1022, 0x1.b7ac1ed555555p+1019)$valid)
+  expect_true(f(1L, 10L, 0.3, 1e306, 1e306)$valid)
+})
+
 test_that("QPD-II derivatives are finite for prob and r below the square root of the smallest double", {
   d <- lagrangedist:::qpd2_deriv_test_cpp(34L, 40L, 300 * 2^-513, 0, 2^-513)
   ref <- c(-2.4477142269005977e305, -8.0505769644161712e306, -3.8897695242343675e306, -8.5336877481496305e307)
