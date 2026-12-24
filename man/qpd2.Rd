@@ -197,8 +197,10 @@ applied to the products from their first factors, with \eqn{A + r}{A + r},
 \eqn{\log P(y)}{log P(y)} divided by \eqn{\max(1, |\log P(y)|)}{max(1, |log P(y)|)}
 was measured on about 73,000 points with \code{size} up to 10,000, \code{prob} down to the
 smallest positive double and \code{s} and \code{r} over the whole range of double precision:
-the maximum was 3.3e-15, and 8.8e-15 for parameters within a few rounding
-units of the boundary of the parameter space. Membership of
+the maximum was 3.3e-15. It is larger at the boundary of the parameter space:
+about 1e-14 within a few rounding units of it, and up to 2.2e-13 where
+\code{size * s} and \code{r} of opposite signs nearly cancel and are larger than 1e30,
+the error growing there with the logarithm of their size. Membership of
 the parameter space is decided by the exact sign of each factor.
 
 \emph{Tail sums and quantiles.} \code{pqpd2} adds the probabilities of the side whose
