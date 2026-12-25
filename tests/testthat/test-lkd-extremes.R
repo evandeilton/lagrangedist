@@ -1,3 +1,4 @@
+# Doubles with 15 or more digits are written in hexadecimal, which R reads exactly on every platform.
 # Draws for beta next to 0 and far below 0, and mass functions with factors below the range of normal doubles
 
 test_that("rlkd has the requested law for every small beta", {
@@ -46,9 +47,9 @@ test_that("dlkd is correct where A(y), or its ratio to y, is below the normal do
   mu <- c(rep(1e-300, 4), 2^-1074, 2^-1050, 2^-1000, 2^-60, 2^-1074, 2^-1000)
   phi <- c(rep(2^53, 4), 2, 2^22, 4, 2, 1, 1)
   beta <- c(rep(1 - 2^-53, 4), 0.5, 1 - 2^22, -3, 0.5, 0, 0)
-  ref <- c(-1.1102230246251565351e23, -1.1102230246251566358e24, -1.1102230246251566089e25,
-           -1.1102230246251566868e34, -747.618125751729208, -745.886994719015308, -2.87682072451780935e19,
-           -6.93147180559945346e299, -3726.98785134968836, -7151730314911.28953)
+  ref <- c(-0x1.78287f49c4a1dp+76, -0x1.d6329f1c35ca5p+79, -0x1.25dfa371a19e7p+83,
+           -0x1.11b0ec57e649ap+113, -0x1.75cf1ebea03f0p+9, -0x1.74f1890afef2ap+9, -0x1.8f3d3411a9a8cp+64,
+           -0x1.08f73b99f1cd7p+996, -0x1.d1df9c7a6f071p+11, -0x1.a0491613a7d28p+42)
   for (truncate in c(FALSE, TRUE)) {
     expect_silent(lp <- dlkd(x, mu, phi, beta, log = TRUE, truncate = truncate))
     expect_lt(max(abs(lp / ref - 1)), 1e-15)
@@ -72,7 +73,7 @@ test_that("plkd is correct for the Poisson and NB1 laws at tiny means", {
   lu <- c(plkd(c(0, 2, 1e5), 1e-320, 1, 0, lower.tail = FALSE, log.p = TRUE),
           plkd(c(0, 1e5), 1e-320, 2, -1, lower.tail = FALSE, log.p = TRUE),
           plkd(1e10, 1e-300, 2, 0.5, lower.tail = FALSE, log.p = TRUE))
-  ref <- c(-736.827240890973906, -2212.27348214214977, -74734771.6511728684,
-           -737.19375381155557, -70063.0582423500751, -6931472519.40083192)
+  ref <- c(-0x1.7069e3078e52dp+9, -0x1.1488c05d9f126p+11, -0x1.1d172ce9acd0fp+26,
+           -0x1.7098ccecc60dap+9, -0x1.11af0ee8f87cdp+16, -0x1.9d25e087669cfp+32)
   expect_lt(max(abs(lu / ref - 1)), 1e-15)
 })

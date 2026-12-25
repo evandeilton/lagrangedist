@@ -1,5 +1,6 @@
-# Reference values with 30 digits from 100-digit evaluations of the mass functions. The arguments are
-# read from their hexadecimal form, which is exact.
+# Reference values with 30 digits from 100-digit evaluations of the mass functions. The arguments and the
+# nearest double of each reference value are read from their hexadecimal form, which is exact on every
+# platform; decimal text can be read one unit in the last place off where long double is double.
 vectors <- read.csv(test_path("test-vectors.csv"), stringsAsFactors = FALSE, na.strings = "",
                     colClasses = "character")
 vec_arg <- function(v, name) as.numeric(v[[paste0(name, "_hex")]])
@@ -29,7 +30,7 @@ vec_value <- function(v) {
 # Error in the measure of the row: exact, relative, absolute, or relative to 1 + |value|; for a truncated
 # log-probability relative to 1 + |log P| + |log Z|, P the unnormalized value and Z the normalizer
 vec_error <- function(value, v) {
-  ref <- as.numeric(v$expected)
+  ref <- as.numeric(v$expected_hex)
   if (is.na(value)) return(Inf)
   if (is.infinite(ref) || is.infinite(value) || v$tolerance == "exact") return(if (value == ref) 0 else Inf)
   err <- abs(value - ref)

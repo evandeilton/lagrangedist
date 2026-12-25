@@ -1,3 +1,4 @@
+# Doubles with 15 or more digits are written in hexadecimal, which R reads exactly on every platform.
 # phi solving x_max(mu, phi, beta) = N for 0 <= beta < 1, just below phi_min = 1 / (1 - beta)
 phi_for_support <- function(N, mu, beta) {
   omb <- 1 - beta
@@ -190,16 +191,16 @@ test_that("Log-product is exact for a subnormal step and for a last factor far b
   expect_equal(dlkd(10500, 1e5, 40, 1e-300, log = TRUE), ref, tolerance = 1e-14)
   # Reference values with 60-digit arithmetic (mpmath)
   expect_warning(d <- dlkd(c(7400000, 7460000), 1e6, 1.125, -0.5, log = TRUE), "untruncated distribution")
-  expect_equal(d, c(-8000470.59799744083, -8183884.64579151955), tolerance = 1e-14)
+  expect_equal(d, c(-0x1.e84f5a645970fp+22, -0x1.f38132954a5f4p+22), tolerance = 1e-14)
 })
 
 test_that("Counts beyond the int range are evaluated", {
   # Reference values with 50-digit arithmetic (mpmath); the truncated ones are below 1e-300
   expect_identical(plkd(9e14, 1e15, 0.5, 0, truncate = TRUE), 0)
   expect_identical(dlkd(10, 1e15, 0.5, 0, truncate = TRUE), 0)
-  expect_equal(plkd(3e9, 1e9, 1e9, 0, lower.tail = FALSE), 0.046812209289307806554, tolerance = 1e-13)
-  expect_equal(dlkd(3e9, 3e9, 1, 0), 7.2836562037448700202e-6, tolerance = 1e-13)
-  expect_equal(dzilkd(3e9, 3e9, 1, 0, 0.2), 0.8 * 7.2836562037448700202e-6, tolerance = 1e-13)
+  expect_equal(plkd(3e9, 1e9, 1e9, 0, lower.tail = FALSE), 0x1.7f7c517e6f48ap-5, tolerance = 1e-13)
+  expect_equal(dlkd(3e9, 3e9, 1, 0), 0x1.e8cc42c14521fp-18, tolerance = 1e-13)
+  expect_equal(dzilkd(3e9, 3e9, 1, 0, 0.2), 0.8 * 0x1.e8cc42c14521fp-18, tolerance = 1e-13)
   expect_identical(qlkd(c(0.5, 1e-12), 1e10, 1, 0, lower.tail = FALSE), c(1e10, 10000703456))
   # The spacing of doubles exceeds the standard deviation of the count
   expect_warning(p <- plkd(1e300, 1e300, 1, 0), "NaNs produced")
