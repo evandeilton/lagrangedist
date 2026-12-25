@@ -199,7 +199,7 @@
 #' is truncated or a distribution function is requested, and the count is not outside
 #' the support, or when 5e6 evaluations do not bring the bound of a sum below its
 #' limit. Long computations can be interrupted. `rlkd` returns integers, and `NA`
-#' with a warning for a draw above `.Machine$integer.max`.
+#' with a warning for a draw of `.Machine$integer.max` or more.
 #'
 #' @section Random generation:
 #' `rlkd` draws one 64-bit seed from the R random number generator and gives

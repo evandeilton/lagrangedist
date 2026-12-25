@@ -327,7 +327,7 @@ The result is \code{NaN} with a warning when the parameters are invalid, when
 is truncated or a distribution function is requested, and the count is not outside
 the support, or when 5e6 evaluations do not bring the bound of a sum below its
 limit. Long computations can be interrupted. \code{rlkd} returns integers, and \code{NA}
-with a warning for a draw above \code{.Machine$integer.max}.
+with a warning for a draw of \code{.Machine$integer.max} or more.
 }
 
 \section{Random generation}{

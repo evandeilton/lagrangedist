@@ -864,7 +864,8 @@ inline int rlkd_inversion(double mu, double phi, double beta,
     if (u <= cdf.value() || tail_negligible(k, lp, lp_prev, 0.0, a, b, beta)) return k;
     lp_prev = lp;
   }
-  if (t_lim < from + kSequentialDraw) return t_lim;
+  // All counts of a support that ends at t_lim were added, and u is above their sum by rounding only
+  if (t_lim - from < kSequentialDraw && law.xm <= t_lim) return t_lim;
   // Beyond, a search on the distribution function gives the same count with a bounded number of terms
   const double v = law_quantile(law, u, true, false, truncate);
   return (v < static_cast<double>(kMaxCount)) ? static_cast<int>(v) : kNoDraw;

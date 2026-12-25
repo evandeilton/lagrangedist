@@ -229,7 +229,9 @@ IntegerVector rqpd2_cpp(int n_draws,
   const R_xlen_t ns = size.size(), np = prob.size(), n_s = s.size(), nr = r.size();
   const bool is_scalar = (ns == 1 && np == 1 && n_s == 1 && nr == 1);
 
-  if (method_code == 2 || (method_code == 0 && is_scalar && n_draws >= 100)) {
+  // A table for the largest int size cannot be indexed, so that size is left to inversion
+  const bool fits = size[0] != std::numeric_limits<int>::max();
+  if (method_code == 2 || (method_code == 0 && is_scalar && n_draws >= 100 && fits)) {
     // One alias table per distinct parameter set, built for the draws that use it
     std::map<std::array<double, 4>, std::vector<int>> sets;
     if (is_scalar) {

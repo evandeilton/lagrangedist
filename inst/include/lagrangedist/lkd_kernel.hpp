@@ -151,6 +151,8 @@ struct Kernel {
     const DD t = detail::two_sum(y, -mu);
     tie = false;
     e = 0;
+    // The exponents below are those of finite numbers
+    if (!(y < kInf && mu < kInf)) return kNaN;
     if (phi == 1.0 && abi > 0.0 && abi < 0x1p-300 && mu < 0x1p-300) return g_sign_small(y2, sh, e);
     // For |bi| < 2^-100 the factor 1 - |bi| is below rounding; smaller counts are expanded in full
     const bool unit = phi == 1.0 && abi > 0.0 && abi < 0x1p-100 && mu >= 0x1p-300 && y > 0x1p105 && y < kInf;
@@ -273,6 +275,8 @@ struct Kernel {
 
   // Exponent of max(y, mu), raised where W is so large that W (y - mu) would overflow after scaling
   int excess_exponent(double y) const noexcept {
+    // Above the exponents of all doubles: 2^-4096 is 0, and its product with an infinite operand is NaN
+    if (!(y < kInf && mu < kInf && W.h < kInf)) return 4096;
     return std::ilogb(std::max(y, mu)) + ((W.h > 0x1p700) ? std::ilogb(W.h) - 700 : 0);
   }
 
@@ -309,8 +313,8 @@ struct Kernel {
         const double den = phi * D * K;
         double h = G / den;
         int eh = sf - e;
-        if (!(den < 1e290 && std::fabs(h) > 1e-290)) {
-          // The quotient is formed from the significands, with the exponents apart
+        if (!std::isnan(G) && !(den < 1e290 && std::fabs(h) > 1e-290)) {
+          // The quotient is formed from the significands, with the exponents apart; frexp leaves the exponent of NaN unspecified
           const double v[3] = {phi, D, K};
           h = G;
           for (const double x : v) {

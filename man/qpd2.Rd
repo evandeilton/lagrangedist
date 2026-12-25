@@ -222,9 +222,11 @@ are reproducible with \code{\link[base:set.seed]{base::set.seed()}} and do not d
 Famoye, 2006, pp. 317-318) with one uniform number per draw.
 \code{method = "alias"} builds one table of Walker (1977) for each distinct set of
 \code{size}, \code{prob}, \code{s} and \code{r} and uses two uniform numbers per draw; it is
-efficient when each set is used for many draws. \code{method = "auto"} selects
-the alias method for scalar parameters and \code{n >= 100}, and inversion otherwise, so the two
-cases give different random streams.
+efficient when each set is used for many draws. A table has \code{size + 1} entries;
+for \code{size = .Machine$integer.max} it cannot be indexed, and the draws of a law
+that is not a point mass are \code{NA}, with a warning. \code{method = "auto"} selects
+the alias method for scalar parameters, \code{n >= 100} and a smaller \code{size}, and
+inversion otherwise, so the two cases give different random streams.
 }
 
 \examples{

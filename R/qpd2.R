@@ -120,9 +120,11 @@
 #' Famoye, 2006, pp. 317-318) with one uniform number per draw.
 #' `method = "alias"` builds one table of Walker (1977) for each distinct set of
 #' `size`, `prob`, `s` and `r` and uses two uniform numbers per draw; it is
-#' efficient when each set is used for many draws. `method = "auto"` selects
-#' the alias method for scalar parameters and `n >= 100`, and inversion otherwise, so the two
-#' cases give different random streams.
+#' efficient when each set is used for many draws. A table has `size + 1` entries;
+#' for `size = .Machine$integer.max` it cannot be indexed, and the draws of a law
+#' that is not a point mass are `NA`, with a warning. `method = "auto"` selects
+#' the alias method for scalar parameters, `n >= 100` and a smaller `size`, and
+#' inversion otherwise, so the two cases give different random streams.
 #'
 #' @param x,q Numeric vector of quantiles. The density gives probability zero,
 #'   with a warning, to non-integer `x`; the distribution function rounds `q`

@@ -2,6 +2,7 @@
 #define LAGRANGEDIST_QPD2_HPP
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <vector>
 #include <algorithm>
@@ -381,8 +382,9 @@ inline arma::mat33 qpd2_canonical_fisher_scalar(int n, double p, double s, doubl
     I.fill(std::numeric_limits<double>::quiet_NaN());
     return I;
   }
-  for (int y = 0; y <= n; ++y) {
-    QPD2Deriv d = qpd2_deriv_scalar(y, n, p, s, r, 1, false);
+  // 64 bits, since y ends at n + 1
+  for (std::int64_t y = 0; y <= n; ++y) {
+    QPD2Deriv d = qpd2_deriv_scalar(static_cast<int>(y), n, p, s, r, 1, false);
     if (!d.valid) continue;
     const double py = std::exp(d.ll);
     I(0, 0) += py * d.dp * d.dp;
@@ -417,7 +419,7 @@ public:
       return log_p ? (one ? 0.0 : -std::numeric_limits<double>::infinity()) : (one ? 1.0 : 0.0);
     }
     const int qi = static_cast<int>(qf);
-    if (static_cast<int>(lower_.size()) == n_ + 1) return combine(lower_[qi], upper_[qi], lower_tail, log_p);
+    if (static_cast<int>(lower_.size()) - 1 == n_) return combine(lower_[qi], upper_[qi], lower_tail, log_p);
     if (!below_.empty()) return combine(sum(0, qi, 1), sum(n_, qi + 1, -1), lower_tail, log_p);
     // The side away from the mean is tried first
     if (qf < dn * p_) {
@@ -551,9 +553,10 @@ struct AliasTable {
   std::vector<double> prob;
   std::vector<int> alias;
 
-  // FALSE if the table cannot be built: invalid parameters, a NaN probability or an interrupt
+  // FALSE if the table cannot be built: invalid parameters, n + 1 above the int range, a NaN probability or an interrupt
   bool build(int n, double p, double s, double r) {
-    if (!check_qpd2_full_domain(n, p, s, r)) return false;
+    // The n + 1 entries are indexed by int
+    if (n == std::numeric_limits<int>::max() || !check_qpd2_full_domain(n, p, s, r)) return false;
     K = n + 1;
     prob.assign(K, 0.0);
     alias.assign(K, 0);
