@@ -1,4 +1,5 @@
-# Doubles with 15 or more digits are written in hexadecimal, which R reads exactly on every platform.
+# Doubles with 15 or more digits, and powers of ten that an exact comparison depends on, are written in
+# hexadecimal, which R reads exactly on every platform.
 # Reference values: central differences of the exact log-probability on its support, in arithmetic with at
 # least 100 digits. Columns y, mu, phi, beta (and t_cap), the score in (mu, phi, beta) and the Hessian
 # entries (mumu, muphi, mubeta, phiphi, phibeta, betabeta).
@@ -190,8 +191,8 @@ test_that("lkd_support_end gives the last count with positive probability", {
 })
 
 test_that("the support at phi = 1 ends near 2 mu / |beta| for beta below 2^-800", {
-  # Ends in rational arithmetic, rounded up to a double
-  g <- data.frame(mu = rep(c(1, 0.7, 3e20), each = 2), beta = c(3 * 2^-900, -1e-280))
+  # Ends in rational arithmetic, rounded up to a double; the second beta is the double nearest to 1e-280
+  g <- data.frame(mu = rep(c(1, 0.7, 3e20), each = 2), beta = c(3 * 2^-900, -0x1.d0b15a491eb84p-931))
   end <- c(0x1.5555555555556p+899, 0x1.1a0fc668aac71p+931, 0x1.ddddddddddddep+898, 0x1.8ae2e29288b03p+930,
            0x1.5af1d78b58c40p+967, 0x1.1eb2d66005835p+999)
   expect_identical(lkd_support_end(g$mu, 1, g$beta), end)
@@ -235,6 +236,6 @@ test_that("the support end at phi = 1 is found where beta^2 leaves the range of 
   k <- c(518, 700, 790)
   # At m = 2 mu / beta with mu = 4 only beta^2 decides that m is inside
   expect_true(all(is.finite(dlkd(2^(k + 3), 4, 1, 2^-k, truncate = TRUE, log = TRUE))))
-  # Ends in rational arithmetic, rounded up to a double
+  # Ends in rational arithmetic, rounded up to a double; the second beta is the double nearest to 1e-280
   expect_identical(lkd_support_end(0x1.3534322c39bc1p-39, 1, 0x1.34775dd133937p-781), 0x1.009cb64337630p+743)
 })
