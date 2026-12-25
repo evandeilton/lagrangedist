@@ -1,16 +1,17 @@
+# Doubles with 15 or more digits are written in hexadecimal, which R reads exactly on every platform.
 # Reference values with 50 digits or more (mpmath)
 law <- function(mu, phi, beta) lagrangedist:::lkd_law_test_cpp(0, mu, phi, beta)
 
 test_that("The log-PMF is accurate for extreme dispersion", {
-  expect_equal(dlkd(0, 5, 1e16, 0.3, log = TRUE), -4.9735944676636623e-08, tolerance = 1e-14)
-  expect_equal(dlkd(0, 5, 1e25, 0.999999999, log = TRUE), -1.036163279645230628e-15, tolerance = 1e-14)
-  expect_equal(dlkd(1e6, 1e-8, 1 / (1 - 1e-14), 1e-14, log = TRUE), -30850182.16229003902, tolerance = 1e-14)
+  expect_equal(dlkd(0, 5, 1e16, 0.3, log = TRUE), -0x1.ab3a7fbd342f8p-25, tolerance = 1e-14)
+  expect_equal(dlkd(0, 5, 1e25, 0.999999999, log = TRUE), -0x1.2aa75af86615dp-50, tolerance = 1e-14)
+  expect_equal(dlkd(1e6, 1e-8, 1 / (1 - 1e-14), 1e-14, log = TRUE), -0x1.d6bc86298bd71p+24, tolerance = 1e-14)
 })
 
 test_that("A support tie leaves the point outside the support", {
-  mu <- 1.9360180025329272
+  mu <- 0x1.ef9ee035589e7p+0
   expect_equal(dlkd(0:2, mu, 0.001023424, 0, log = TRUE, truncate = TRUE),
-               c(-39.707857933856697494, -5.3461311687782364701, -0.0047779526331291109225), tolerance = 1e-13)
+               c(-0x1.3da9b16ba1078p+5, -0x1.5627035881d79p+2, -0x1.3920be4d16a25p-8), tolerance = 1e-13)
   # Exact tie at m = 3: phi = {(3 - 1.5) / 3}^2
   expect_identical(law(1.5, 0.25, 0)$support.end, 2)
   expect_identical(law(1.5, 0.25 * (1 + 2^-52), 0)$support.end, 3)
@@ -19,12 +20,12 @@ test_that("A support tie leaves the point outside the support", {
 })
 
 test_that("Normalizer, mean and variance do not depend on the length of the support", {
-  expect_equal(law(0.3, 1e-8, 0)$log.Z, 7007.0063675676502845, tolerance = 1e-13)
+  expect_equal(law(0.3, 1e-8, 0)$log.Z, 0x1.b5f01a14e0ed0p+12, tolerance = 1e-13)
   # Finite supports that end beyond 2^31, where the normalizer is 1 to 10 digits and the mean is not mu
-  l <- law(5, 594870816.6204987, 1 - 2^-31)
+  l <- law(5, 0x1.1ba81104f6c80p+29, 1 - 2^-31)
   expect_gt(l$support.end, 2^31)
-  expect_equal(l$mean, 5.18148235086365776566, tolerance = 1e-13)
-  expect_equal(law(5, 3895661946.4852605, 1 - 2^-34)$mean, 5.27708699115849740452, tolerance = 1e-13)
+  expect_equal(l$mean, 0x1.4b9d682670addp+2, tolerance = 1e-13)
+  expect_equal(law(5, 0x1.d0662af4f8741p+31, 1 - 2^-34)$mean, 0x1.51bbcb134b0efp+2, tolerance = 1e-13)
 })
 
 test_that("Tails far from the requested side and tails of a very heavy law are fast", {
@@ -81,10 +82,10 @@ seconds <- function(expr) system.time(expr)[["elapsed"]]
 test_that("the support end is found in few steps when mu and beta are subnormal", {
   t <- seconds({
     a <- dlkd(0, 2^-1019, 1, -5 * 2^-1066, log = TRUE, truncate = TRUE)
-    b <- dlkd(0, 1.4861366123711413e-306, 1, 2.8211148377535204e-321, log = TRUE, truncate = TRUE)
+    b <- dlkd(0, 0x1.0b2969022dc13p-1016, 1, 0x0.000000000023bp-1022, log = TRUE, truncate = TRUE)
   })
   expect_lt(rel_error(a, -2^-1019), 1e-10)
-  expect_lt(rel_error(b, -1.4861366123711413e-306), 1e-10)
+  expect_lt(rel_error(b, -0x1.0b2969022dc13p-1016), 1e-10)
   expect_lt(t, 1)
 })
 
@@ -92,10 +93,10 @@ test_that("calls with extreme parameters return quickly", {
   skip_on_cran() # wall time depends on the machine
   t <- seconds(suppressWarnings({
     qzilkd(0.7, 2.15e187, 1.6e265, 0, 0.3)
-    qlkd(0.38, 3.9879514232743148e150, 5.0401148534784681e297, 3.2647927791188144e-58, lower.tail = FALSE)
-    qlkd(6.8e-58, 1621.8877516636967, 762629702183.67151, 1 - 7 * 2^-53, lower.tail = FALSE, truncate = TRUE)
-    plkd(1e47, 1.3998072354271469e47, 82567898833057.875, 0)
-    rlkd(5, 4.1275226913037426e184, 7.5625960395242158e273, -1.8306712217547996e96)
+    qlkd(0.38, 0x1.37e219ee1ba26p+500, 0x1.ed397be78c96fp+988, 0x1.0650e47837931p-191, lower.tail = FALSE)
+    qlkd(6.8e-58, 0x1.9578d0ec5aa30p+10, 0x1.63208b844f57dp+39, 1 - 7 * 2^-53, lower.tail = FALSE, truncate = TRUE)
+    plkd(1e47, 0x1.884f3e65f068ep+156, 0x1.2c61591e82878p+46, 0)
+    rlkd(5, 0x1.36d7fdcdaadf0p+613, 0x1.bf58e7ec99be5p+909, -0x1.b6d0b39f30ecfp+319)
     rlkd(5, 0.5, 1e12, 0)
   }))
   # The limit only has to exclude a search that does not end, also on a loaded machine
@@ -103,11 +104,11 @@ test_that("calls with extreme parameters return quickly", {
 })
 
 test_that("truncated laws with beta far below -2^53 are normalized", {
-  expect_lt(rel_error(dlkd(0, 5, 1e16, -1e16, log = TRUE, truncate = TRUE), -1.8420680743952448e-14), 1e-13)
+  expect_lt(rel_error(dlkd(0, 5, 1e16, -1e16, log = TRUE, truncate = TRUE), -0x1.4bd665558f7f1p-46), 1e-13)
   expect_lt(rel_error(dlkd(c(0, 3), 5, 2, -1e50, log = TRUE, truncate = TRUE),
-                      c(-8.3568580586211140e-04, -57.401210977170986)), 1e-13)
+                      c(-0x1.b623d9a5b3b57p-11, -0x1.cb35ae19cdf6fp+5)), 1e-13)
   expect_lt(rel_error(plkd(3, 5, 0.9 * (1 + 1e16), -1e16, lower.tail = FALSE, truncate = TRUE),
-                      1.84508508932914214e-14), 1e-13)
+                      0x1.4c6187f5b09e0p-46), 1e-13)
   set.seed(1)
   expect_identical(rlkd(3, 5, 0.9 * (1 + 1e16), -1e16, truncate = TRUE), c(0L, 0L, 0L))
   # The mean of the truncated law stays positive and d, p agree at 0
@@ -119,37 +120,37 @@ test_that("truncated laws with beta far below -2^53 are normalized", {
 })
 
 test_that("QBD-II and QPD-II keep their digits at the boundary of the parameter space", {
-  expect_lt(rel_error(dqbd2(32, 32, 0.004700038125307856, -0.00014687619141586858, log = TRUE), -1162.32481965264955), 2e-15)
-  expect_lt(rel_error(dqbd2(4, 4, 0.4, -0.09999999, log = TRUE), -50.4869732064893321), 2e-15)
-  expect_lt(rel_error(dqpd2(40, 40, 0.06248526394530041, 1.9583088935406494, -2.010124128347961, log = TRUE),
-                      -32.3896665380111519), 2e-15)
+  expect_lt(rel_error(dqbd2(32, 32, 0x1.34058e09c4396p-8, -0x1.34058e09c434fp-13, log = TRUE), -0x1.2294c9d85e4e9p+10), 2e-15)
+  expect_lt(rel_error(dqbd2(4, 4, 0.4, -0.09999999, log = TRUE), -0x1.93e552355f331p+5), 2e-15)
+  expect_lt(rel_error(dqpd2(40, 40, 0x1.ffe118a410540p-5, 0x1.f553bb4d3918dp+0, -0x1.014bbf5813d70p+1, log = TRUE),
+                      -0x1.031e097d68d3dp+5), 2e-15)
 })
 
 test_that("QPD-II with a nonpositive first term p + y s or 1 + n s is accurate", {
   # y, size, prob, s, r and the exact log-probability; p + y s <= 0 or 1 + size s <= 0 with r >= 0
   x <- matrix(c(
-    0, 40, 0.98219342079877825, -0.00044522740589715283, 2.611305816961599e-06, -404.901829168869809,
-    0, 55, 0.54811789625862983, -0.060156569757778541, 2.8567292345785891, -21.2672410007299153,
-    37, 37, 0.43646816616643491, -0.054651326033348123, 1.5856308970685717, -29.1539975520842771,
-    0, 60, 0.8169213981906337, -0.0030666768832756089, 0.00092201118737769163, -245.764075073061514,
-    7, 40, 0.77863588877598433, -0.019057995035658588, 0.54095569107230879, -6.30875626088519435,
-    28, 36, 0.36227332329451273, -0.15522808476510372, 5.3866087018297577, -4.09394779998294987,
-    15, 15, 0.4121413047978838, -0.027502551423972756, 0.00039696705546890505, -94.1982372654365358,
-    54, 54, 0.063844147598171017, -0.0022090291136685897, 0.055443440509963492, -56.8034927084172563,
-    21, 21, 0.0099202106507130534, -0.0016881772913270165, 0.02553151246715616, -72.9146286993505051,
-    15, 23, 0.00234021741324081, -0.00063309323225083558, 0.012220926928530561, -34.0202231361945252
+    0, 40, 0x1.f6e20e595aaf5p-1, -0x1.d2dad25c9d8cdp-12, 0x1.5e7bc8e01bfd4p-19, -0x1.94e6de46c2dffp+8,
+    0, 55, 0x1.18a2e8ad90f73p-1, -0x1.eccd7877f9756p-5, 0x1.6da94db605654p+1, -0x1.54469e7fe4909p+4,
+    37, 37, 0x1.bef182cdb8400p-2, -0x1.bfb4233fe1643p-5, 0x1.95ebe80e6fc8dp+0, -0x1.d276c6231ddb4p+4,
+    0, 60, 0x1.a243858143425p-1, -0x1.91f499d79637ep-9, 0x1.e3663f2bb0ccep-11, -0x1.eb8734d914f9ep+7,
+    7, 40, 0x1.8ea95cfb91ca4p-1, -0x1.383f0659f3732p-6, 0x1.14f824f37b35ep-1, -0x1.93c2a99ebbfa5p+2,
+    28, 36, 0x1.72f7c72f0d7bbp-2, -0x1.3de838dbe50a7p-3, 0x1.58be326cad4d0p+2, -0x1.06033da21d4e9p+2,
+    15, 15, 0x1.a6085ec5c02eep-2, -0x1.c29a0fbb0a967p-6, 0x1.a0400855501fbp-12, -0x1.78cafeb5af97fp+6,
+    54, 54, 0x1.058170df9a2dfp-4, -0x1.218ab799260e0p-9, 0x1.c63152789393bp-5, -0x1.c66d8d95c9d01p+5,
+    21, 21, 0x1.4510c22839211p-7, -0x1.ba8ba9063eebdp-10, 0x1.a24eecc41626ap-6, -0x1.23a8946cfec61p+6,
+    15, 23, 0x1.32bcaa82c3a84p-9, -0x1.4bec55d29bd2bp-11, 0x1.907490be0f626p-7, -0x1.10296abf649fdp+5
   ), ncol = 6, byrow = TRUE)
   v <- dqpd2(x[, 1], x[, 2], x[, 3], x[, 4], x[, 5], log = TRUE)
   expect_lt(max(abs(v - x[, 6]) / (1 + abs(x[, 6]))), 2e-15)
   # The error does not grow with size
   v <- dqpd2(3000, 3000, 0x1.10c13fd940c76p-1, -0x1.7fe171acf212bp-5, 0x1.632b72c87c6f4p+8, log = TRUE)
-  expect_lt(abs(v + 0.6422810319449187), 2e-15)
+  expect_lt(abs(v + 0x1.48d90f3616d03p-1), 2e-15)
   expect_true(all(x[, 3] + x[, 1] * x[, 4] <= 0 | 1 - x[, 3] + (x[, 2] - x[, 1]) * x[, 4] <= 0 |
                     1 + x[, 2] * x[, 4] <= 0))
 })
 
 test_that("log-probabilities near 0 of truncated laws keep their relative accuracy", {
-  expect_lt(rel_error(dlkd(0, 1e-10, 0.9, 0, log = TRUE, truncate = TRUE), -1.11268143695984893e-10), 1e-14)
+  expect_lt(rel_error(dlkd(0, 1e-10, 0.9, 0, log = TRUE, truncate = TRUE), -0x1.e95ccae9442b8p-34), 1e-14)
   for (mu in 10^-c(5, 10, 20, 100, 300)) for (phi in c(0.9, 0.3, 1e-3)) {
     d <- dlkd(0, mu, phi, 0, log = TRUE, truncate = TRUE)
     expect_lt(rel_error(d, plkd(0, mu, phi, 0, log.p = TRUE, truncate = TRUE)), 1e-14)
@@ -186,15 +187,15 @@ test_that("quantiles of sizes above the table limit agree with the distribution 
 test_that("the mass function is accurate where mu w or mu W overflows and above 1e60", {
   # phi < phi_min without truncation is announced by a warning
   d <- function(...) suppressWarnings(dlkd(..., log = TRUE))
-  expect_lt(rel_error(d(1, 7.314767613882413e153, 5.836567886924071e-126, -6.55704629219858e210),
-                      -5.73968891062936043e113), 1e-14)
-  expect_identical(exp(d(1, 7.314767613882413e153, 5.836567886924071e-126, -6.55704629219858e210)), 0)
-  m <- 1.3546446151382535e178
-  expect_lt(rel_error(d(m, m, 1.7090313724649806e-123, -0.8594215383452743), -64.6597615427665852), 1e-13)
-  expect_lt(rel_error(d(1e70, 1e70, 1e-30, 0), -46.9706403930855865), 1e-14)
-  expect_lt(rel_error(d(2, 1e200, 1e-80, -3), -9.24196240746593736e239), 1e-14)
+  expect_lt(rel_error(d(1, 0x1.1753adbb2ed7bp+511, 0x1.f9b6ffca64a87p-417, -0x1.3f1e32c8844c5p+700),
+                      -0x1.dd54d30a6fc47p+377), 1e-14)
+  expect_identical(exp(d(1, 0x1.1753adbb2ed7bp+511, 0x1.f9b6ffca64a87p-417, -0x1.3f1e32c8844c5p+700)), 0)
+  m <- 0x1.abe54b58bec78p+591
+  expect_lt(rel_error(d(m, m, 0x1.21384df88f9dep-408, -0x1.b806199157888p-1), -0x1.02a39887a55d3p+6), 1e-13)
+  expect_lt(rel_error(d(1e70, 1e70, 1e-30, 0), -0x1.77c3df1c43d56p+5), 1e-14)
+  expect_lt(rel_error(d(2, 1e200, 1e-80, -3), -0x1.1bdb0f1f2935ap+797), 1e-14)
   # A(3) = 3 - w (3 - mu) is above the double range, and log P(3) below it
-  expect_identical(d(3, 7.996063645686422e305, 2.9635134533579895e-270, -0.44689827092661893), -Inf)
+  expect_identical(d(3, 0x1.23805a58ce068p+1016, 0x1.90cbaec122f7ap-896, -0x1.c99fb349133a0p-2), -Inf)
   # mu w = 1e60: the value does not jump where the scaled products start
   mu <- 1e60 * (1 + (-3:3) * 2^-52)
   expect_lt(diff(range(d(mu, mu, 1e-20, 0))), 1e-12)
@@ -204,7 +205,7 @@ test_that("a truncated law whose standard deviation is below the spacing of doub
   m <- 0x1.11b0ec57e649ap+166
   phi <- 0x1.c06a5ec5433c6p+48
   beta <- -0x1.bae6b67a75622p+157
-  expect_lt(rel_error(suppressWarnings(dlkd(m, m, phi, beta, log = TRUE)), -75.3996329951086092), 1e-14)
+  expect_lt(rel_error(suppressWarnings(dlkd(m, m, phi, beta, log = TRUE)), -0x1.2d99396451937p+6), 1e-14)
   expect_warning(v <- dlkd(m, m, phi, beta, log = TRUE, truncate = TRUE), "NaN")
   expect_true(is.nan(v))
   expect_gte(lagrangedist:::lkd_law_test_cpp(m, m, phi, beta)$support.end, m)
@@ -223,23 +224,23 @@ test_that("sums over counts above and just below 2^53 are accurate", {
   # mu, phi, beta, count, log P, log F, log(1 - F): sums of all probabilities with 100 digits or more
   x <- matrix(c(
     0x1.dbf521bd5a3bep+68, 0x1.0f026496871d4p-40, -0x1.50c5576137a64p+78, 0x1.dbf521bd5a3bdp+68,
-    -16.8901884683091446, -5.40453767942765317, -0.00450627057869265428,
+    -0x1.0e3e36436aa03p+4, -0x1.59e3f201c90e6p+2, -0x1.2752acc32d6dep-8,
     0x1.3a13dfbddb117p+59, 0x1.25f08c8be450cp-34, -0x1.0b140e6fc225cp+59, 0x1.3a13dfbddb01cp+59,
-    -15.9813676703385674, -7.8258096098561829, -0.0003993749216391441,
+    -0x1.ff675d2c2e966p+3, -0x1.f4da108cc3824p+2, -0x1.a2c663a2f32bap-12,
     0x1.c538f66cbfd61p+56, 0x1.308e34a2e16cdp-44, 0, 0x1.c538f66cbfd53p+56,
-    -8.35835426085654554, -4.82116391309654357, -0.00809003986533932823,
+    -0x1.0b77a35ad85b1p+3, -0x1.348df315d9ec3p+2, -0x1.09182c528e554p-7,
     0x1.ffffffffffe70p+52, 0x1.20000000000e1p-44, 0, 0x1.fffffffffffc4p+52,
-    -104.444224422394626, -5.39528771686444322e-46, -104.233388350157298,
+    -0x1.a1c6e2c45913ep+6, -0x1.8a42d6e63a031p-151, -0x1.a0eefd5b0cc5ap+6,
     0x1.ffffffffff254p+52, 0x1.5f90000000963p-37, -0x1.ff973cafa8000p+51, 0x1.ffffffffff1f0p+52,
-    -6.81929063066052521, -1.10052083354236219, -0.404512199889152324,
+    -0x1.b46f41f826cb8p+2, -0x1.19bbbbbca1902p+0, -0x1.9e3872356d7d8p-2,
     0x1.ffffffffffed4p+52, 0x1.20000000000a9p-44, -0x1.8000000000000p+0, 0x1.000000000000ap+53,
-    -92.9858903113684931, -5.52817086152517021e-41, -92.6961318183880678,
+    -0x1.73f18d3ad3157p+6, -0x1.3434b0e9f6028p-134, -0x1.72c8d6c786ba2p+6,
     0x1.fffffffffd120p+52, 0x1.e848000002cb4p-34, 0x1.999999999999ap-2, 0x1.0000000000001p+53,
-    -79.850701952806304, -1.72359825252911524e-33, -75.4408939558939124,
+    -0x1.3f671e69a7c92p+6, -0x1.1e61c2f9c91a2p-109, -0x1.2dc379b486461p+6,
     0x1.fffffffffd120p+52, 0x1.e848000002cb4p-34, -0x1.2309ce5400000p+43, 0x1.ffffffffffffep+52,
-    -91.6889141450580922, -9.75335938240661684e-39, -87.5232068490607418,
+    -0x1.6ec172b5ab1afp+6, -0x1.a8d197596e976p-127, -0x1.5e17c38947095p+6,
     0x1.ffffffffff704p+52, 0x1.388000000057cp-38, -0x1.2309ce5400000p+43, 0x1.000000000000ap+53,
-    -84.124203857369352, -3.81548957079439758e-36, -81.5539943634203155
+    -0x1.507f2f4bc5c0fp+6, -0x1.4496012e75bfcp-118, -0x1.46374a4c643c0p+6
   ), ncol = 7, byrow = TRUE)
   for (i in seq_len(nrow(x))) {
     f <- function(fun, ...) fun(x[i, 4], x[i, 1], x[i, 2], x[i, 3], truncate = TRUE, ...)
@@ -248,20 +249,20 @@ test_that("sums over counts above and just below 2^53 are accurate", {
   }
   # Mean and variance at 1.2e23 with a standard deviation of 33 counts
   m <- lagrangedist:::lkd_law_test_cpp(1, 0x1.9e4592ad18bfep+76, 0x1.4ba6202005b4fp-67, -0x1.79e08d42e65b3p+31)
-  expect_lt(rel_error(c(m$mean, m$var), c(122271444898764497616896, 1073.38115685410279)), 1e-14)
+  expect_lt(rel_error(c(m$mean, m$var), c(0x1.9e4592ad18bfep+76, 0x1.0c5864dfb7c12p+10)), 1e-14)
 })
 
 test_that("both tails keep their digits when the mean is 9e220", {
   f <- function(...) plkd(0x1.f409eb8f5c167p+733, 0x1.f409eb8f5c15dp+733, 0x1.b923edec3e276p+633, -0x1.96a522a1aa920p+633, log.p = TRUE, ...)
   # The same sums with 700 digits; the standard deviation is 7.3 spacings of doubles
-  expect_lt(rel_error(c(f(), f(lower.tail = FALSE)), c(-0.0904650446198379948, -2.44768329890047909)), 1e-13)
+  expect_lt(rel_error(c(f(), f(lower.tail = FALSE)), c(-0x1.728b79812c95bp-4, -0x1.394dafb3df190p+1)), 1e-13)
 })
 
 test_that("quantiles reach p when the end of the support is between two doubles", {
   # The last count is 3386 above the mean, and consecutive doubles are 16384 apart
-  m <- 142606988852545929216
-  up <- 142606988852545945600
-  f <- function(fun, ...) fun(..., m, 1.6726573235647299e-14, -3.4076895081680083e+20, truncate = TRUE)
+  m <- 0x1.eec473330505dp+66
+  up <- 0x1.eec473330505ep+66
+  f <- function(fun, ...) fun(..., m, 0x1.2d51b4348ff02p-46, -0x1.2791e834bedf9p+68, truncate = TRUE)
   expect_identical(f(qlkd, c(0.3, 1 - 1e-6, 1)), c(m, up, up))
   expect_identical(f(qlkd, c(0.7, 1e-6, 0), lower.tail = FALSE), c(m, up, up))
   expect_identical(f(plkd, up), 1)
@@ -289,10 +290,10 @@ test_that("a support that ends above 2^53 does not matter when the mass is below
     expect_lt(rel_error(plkd(y, mu, phi, beta, lower.tail = FALSE, log.p = TRUE, truncate = TRUE), up), 1e-14)
     expect_lt(rel_error(c(law$mean, law$var), c(m, v)), 1e-14)
   }
-  check(5, 1 - 2^-52, 0, c(3, 40), c(-1.9634457319257539, -50.9431232173934068),
-        c(-0.30792003929888535, -52.9209248181904515), 5, 5)
-  check(20, 2 * (1 - 2^-52), 0.5, c(7, 300), c(-5.3183176623814302, -152.155074805553249),
-        c(-0.00962481552066600069, -152.029133168508485), 20, 40)
+  check(5, 1 - 2^-52, 0, c(3, 40), c(-0x1.f6a4612617868p+0, -0x1.978b842f766c8p+5),
+        c(-0x1.3b4f640a49782p-2, -0x1.a75e0dd4c19f3p+5), 5, 5)
+  check(20, 2 * (1 - 2^-52), 0.5, c(7, 300), c(-0x1.545f510b6ab6ep+2, -0x1.304f65f70491dp+7),
+        c(-0x1.3b62cdf215e95p-7, -0x1.300eea8aebf21p+7), 20, 40)
 })
 
 test_that("the score of a long truncated support can be interrupted", {
@@ -318,15 +319,15 @@ test_that("the score of a truncated law is summed over 8e6 counts", {
 test_that("the QPD-II parameter space is decided without rounding error", {
   # Columns size, prob, s, r and membership, from rational arithmetic
   x <- matrix(c(
-    20, 0.05422569526776122, -0.013738088108769522, 0.22053606690762922, 1,
-    144, 6.6401243212007159e-07, -0.001186897951894446, 0.1709126410603681, 1,
-    3, 0.96272384435319347, 0.16612917000849434, -0.26783183283614476, 1,
-    4, 0.46058666676371823, -0.084266742595828309, -0.041173232126801663, 1,
-    136, 0.0071225097368643022, 0.21515470005553719, -0.21680119790585126, 1,
-    3, 0.99999995669272657, -1.1570108351576518e-08, -4.2984741896580293e-09, 0,
-    125, 0.0015136335482078907, 0.12542021777948364, -0.126443877870836, 0,
-    3, 0.19634758869420657, -0.077479424694608987, 0.036090685389620382, 0,
-    3, 0.73587458427132069, -0.066124974513193976, -0.032875246094548692, 0
+    20, 0x1.bc378678e4870p-5, -0x1.c22b6f91806bbp-7, 0x1.c3a869d7a764ep-3, 1,
+    144, 0x1.647d2c7bbb0cbp-21, -0x1.37235f8c5da87p-10, 0x1.5e07725e9e3e9p-3, 1,
+    3, 0x1.ecea23c52718bp-1, 0x1.543b87c0c8ec7p-3, -0x1.1242820b6f98ap-2, 1,
+    4, 0x1.d7a407fae5311p-2, -0x1.592815796eb9ep-4, -0x1.514a86ae913ddp-5, 1,
+    136, 0x1.d2c7e262a14cdp-8, 0x1.b8a307028dc41p-3, -0x1.bc024435e9fe7p-3, 1,
+    3, 0x1.fffffe8bfe4c7p-1, -0x1.8d8bbfd494f8ep-27, -0x1.27638ec241156p-28, 0,
+    125, 0x1.8cca3a59c9227p-10, 0x1.00dc50acf5ec8p-3, -0x1.02f50201e094cp-3, 0,
+    3, 0x1.921eaf40b87a1p-3, -0x1.3d5b10b2d1e17p-4, 0x1.27a7a72e09605p-5, 0,
+    3, 0x1.78c48db2ce4b5p-1, -0x1.0ed90fafba5ffp-4, -0x1.0d50635a5e85bp-5, 0
   ), ncol = 5, byrow = TRUE)
   d <- suppressWarnings(dqpd2(0, x[, 1], x[, 2], x[, 3], x[, 4], log = TRUE))
   expect_identical(is.finite(d), x[, 5] == 1)
@@ -350,15 +351,15 @@ test_that("QPD-II log-probabilities are accurate for s and r up to the end of th
   prob <- c(0x1.e058bc0cp-1, 0.3, 0.25, 0.25, 0.25, 1e-120)
   s <- c(1e200, 1e155, 1e300, 0, 1e200, 0)
   r <- c(0, 0, 1e299, 1e200, -1e199, 1e200)
-  ref <- c(-467.46189798128808, -360.77967061230393, -694.39323160932417, -462.81960369180318,
-           -464.03445569045776, -276.31021115928548)
+  ref <- c(-0x1.d3763ef233b88p+8, -0x1.68c7987e457f6p+8, -0x1.5b325569d2e68p+9, -0x1.ced1d18c2bf9cp+8,
+           -0x1.d008d2168fad6p+8, -0x1.144f69ff9ffc4p+8)
   expect_equal(dqpd2(y, size, prob, s, r, log = TRUE), ref, tolerance = 1e-14)
   expect_equal(dqbd2(48, 58, 0x1.e058bc0cp-1, 1e200), exp(ref[1]), tolerance = 1e-12)
   # size * s is 1.05 * 2^1023
   s <- 0x1.ade5b7c1b4f2dp+1020
   expect_equal(dqpd2(0:5, 5, 0.25, s, 2^259, log = TRUE), tolerance = 1e-14,
-               c(-0.28768207245178093, -709.87190023890465, -710.44726438380821, -710.44726438380821,
-                 -709.87190023890465, -1.3862943611198906))
+               c(-0x1.269621134db93p-2, -0x1.62ef9a6d51bc3p+9, -0x1.63393ff5968fap+9, -0x1.63393ff5968fap+9,
+                 -0x1.62ef9a6d51bc3p+9, -0x1.62e42fefa39efp+0))
   expect_equal(pqpd2(0:5, 5, 0.25, s, 2^259), c(rep(0.75, 5), 1), tolerance = 1e-14)
 })
 
@@ -366,7 +367,7 @@ test_that("QPD-II tails and quantiles are accurate for a tiny prob and a large r
   # The law is close to prob at size and 1 - prob at 0
   p <- 0x1.71151132523dbp-801
   r <- 0x1.80cbf40ec8b42p+304
-  expect_equal(pqpd2(0:1, 2, p, 0, r, lower.tail = FALSE, log.p = TRUE), rep(-554.84504943580164, 2), tolerance = 1e-14)
+  expect_equal(pqpd2(0:1, 2, p, 0, r, lower.tail = FALSE, log.p = TRUE), rep(-0x1.156c2a947522cp+9, 2), tolerance = 1e-14)
   p <- 0x1.1191358ca673cp-412
   r <- 0x1.00d0df4a86979p+662
   expect_equal(pqpd2(0:8, 9, p, 0, r), rep(1, 9))
@@ -374,13 +375,13 @@ test_that("QPD-II tails and quantiles are accurate for a tiny prob and a large r
 })
 
 test_that("QPD-II log-probabilities are accurate for a prob down to the smallest double", {
-  expect_equal(dqpd2(5, 10, c(2^-1022, 1e-310), 0, 0, log = TRUE), c(-3536.4526635738093, -3563.4774650532590), tolerance = 1e-15)
-  expect_equal(dqpd2(500, 1000, 1e-306, 0, 0, log = TRUE), -351606.05196652111, tolerance = 1e-15)
+  expect_equal(dqpd2(5, 10, c(2^-1022, 1e-310), 0, 0, log = TRUE), c(-0x1.ba0e7c3851b34p+11, -0x1.bd6f4764ca976p+11), tolerance = 1e-15)
+  expect_equal(dqpd2(500, 1000, 1e-306, 0, 0, log = TRUE), -0x1.575d83536b633p+18, tolerance = 1e-15)
   expect_equal(pqpd2(499, 1000, 1e-306, 0, 0), 1)
   # References: product of the exact factors with 320 bits
   u <- 2^-1074
   v <- dqpd2(c(2, 3, 144), c(4, 6, 144), c(u, 1e-310, 13939 * u), c(0, 1e-5, -523 * u), c(2^-1070, 0, 793103 * u), log = TRUE)
-  expect_equal(v, c(-1484.2551710294783, -731.63451289910475, -104677.70396597567), tolerance = 1e-15)
+  expect_equal(v, c(-0x1.731054b8de9fcp+10, -0x1.6dd137b7fb45cp+9, -0x1.98e5b4371d3b0p+16), tolerance = 1e-15)
 })
 
 test_that("the warning of the QPD-II functions names invalid and too large parameters", {
@@ -410,13 +411,13 @@ test_that("QPD-II log-probabilities are accurate where the first factors or size
   prob <- c(0x1.53ff94408f69cp-2, 0x1.f7ebc814bce82p-2, 0x1.7e27d282f8146p-1, 0x1.6791b5659ac31p-1)
   s <- c(-0x1.53ff94408f699p-2, 0x1.aee1p+952, -0x1.20a95fbbae06ap+868, -0x1.fc6ac8d37c5d4p+956)
   r <- c(0x1.03fdaf83f4205p+0, -0x1.aee1p+953, 0x1.b0fe0f998509fp+869, 0x1.7d50169e9d45fp+958)
-  ref <- c(-1.1179704779603118, -0.69339619643144809, -1.6644843598429580, -1.5650317815969544)
+  ref <- c(-0x1.1e335030bba7cp+0, -0x1.6304d385b00eap-1, -0x1.aa1ba5a23a9fcp+0, -0x1.90a5ec3f28d73p+0)
   expect_lt(max(abs(dqpd2(1, c(3, 2, 3, 3), prob, s, r, log = TRUE) - ref)), 3e-15)
 })
 
 test_that("QPD-II is a law with mean size * prob where 1 + size * s is 0", {
   # Reference: product of the exact factors; the sum and the mean are exact identities
-  expect_equal(dqpd2(6, 12, 0.5, -1 / 12, 0.6, log = TRUE), -1.97408102602200966, tolerance = 1e-14)
+  expect_equal(dqpd2(6, 12, 0.5, -1 / 12, 0.6, log = TRUE), -0x1.f95d5fc66b2d1p+0, tolerance = 1e-14)
   p <- dqpd2(0:12, 12, 0.5, -1 / 12, 0.6)
   expect_equal(sum(p), 1, tolerance = 1e-14)
   expect_equal(sum(0:12 * p), 6, tolerance = 1e-14)
@@ -426,15 +427,15 @@ test_that("QPD-II derivatives are accurate next to the boundary of the parameter
   # References: exact factors, sums of reciprocals with 240 bits
   f <- lagrangedist:::qpd2_deriv_test_cpp
   d <- f(2L, 2L, 0x1.5c504b1d9f6cap-32, -0x1.09cdd191a92c2p+4, 0x1.09cdd191c43f8p+5)
-  ref <- c(4061815992.5144671, 1810289741.9149646, 905144870.95748232)
+  ref <- c(0x1.e434c97107684p+31, 0x1.af9b5137a8ec8p+30, 0x1.af9b5137a8ec8p+29)
   expect_lt(max(abs(d$grad / ref - 1)), 1e-14)
-  h <- c(-10783859802589417050, -1638574478461854135.4, -819287239230927067.68,
-         -3277148956923708266.7, -1638574478461854133.4, -819287239230927066.68)
+  h <- c(-0x1.2b4feeb5d1e9ap+63, -0x1.6bd62ce7ebd62p+60, -0x1.6bd62ce7ebd62p+59,
+         -0x1.6bd62ce7ebd62p+61, -0x1.6bd62ce7ebd62p+60, -0x1.6bd62ce7ebd62p+59)
   expect_lt(max(abs(d$hess[c(1, 4, 7, 5, 8, 9)] / h - 1)), 1e-14)
   # The only denominator is 1 + size * s + r = 1, with terms of order 1e287
   d <- f(1L, 2L, 0x1.f7ebc814bce82p-2, 0x1.aee1p+952, -0x1.aee1p+953)
   expect_true(d$valid)
-  expect_equal(d$grad, c(0.063132736722091500, -2, -1), tolerance = 1e-13)
+  expect_equal(d$grad, c(0x1.029778f8742afp-4, -2, -1), tolerance = 1e-13)
 })
 
 test_that("QPD-II derivatives are not valid where size * s + size * r exceeds the largest double", {
@@ -450,7 +451,7 @@ test_that("QPD-II derivatives are not valid where size * s + size * r exceeds th
 
 test_that("QPD-II derivatives are finite for prob and r below the square root of the smallest double", {
   d <- lagrangedist:::qpd2_deriv_test_cpp(34L, 40L, 300 * 2^-513, 0, 2^-513)
-  ref <- c(-2.4477142269005977e305, -8.0505769644161712e306, -3.8897695242343675e306, -8.5336877481496305e307)
+  ref <- c(-0x1.64ee8165b8202p+1014, -0x1.6edc61e262bb5p+1019, -0x1.62828270c59bcp+1018, -0x1.e618513a62106p+1022)
   expect_lt(max(abs(d$hess[c(1, 4, 7, 9)] / ref - 1)), 1e-13)
   # The derivative in s twice is above the largest double
   expect_identical(d$hess[2, 2], -Inf)
