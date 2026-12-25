@@ -1,0 +1,78 @@
+# Draws for beta next to 0 and far below 0, and mass functions with factors below the range of normal doubles
+
+test_that("rlkd has the requested law for every small beta", {
+  mu <- 100
+  phi <- 2
+  n <- 20000
+  y <- 0:1000
+  for (beta in c(5e-324, 1e-300, 1e-40, 1e-17, 1e-16, 2e-16, 1e-15, -1e-300, -1e-17, -1e-16, -2e-16)) {
+    set.seed(42)
+    z <- rlkd(n, mu, phi, beta, method = "branching")
+    e <- n * dlkd(y, mu, phi, beta)
+    cell <- pmin(floor(cumsum(e) / 200), 98)
+    ex <- rowsum(e, cell)[, 1]
+    x2 <- sum((rowsum(tabulate(z + 1, length(y)), cell)[, 1] - ex)^2 / ex)
+    # A correct sampler fails with probability 8e-11 (normal) and 1e-8 (chi-square) per beta, 1.2e-7 in all
+    expect_lt(abs(mean(z) - mu) / sqrt(phi * mu / n), 6.5)
+    expect_lt(x2, qchisq(1e-8, length(ex) - 1, lower.tail = FALSE))
+  }
+})
+
+test_that("rlkd is unbiased at large means for small beta", {
+  # One standard error is 1e-6 of the mean; 6.5 of them are exceeded with probability 8e-11 per beta
+  n <- 20000
+  for (beta in c(1e-15, 1e-14, 1e-12, 1e-10, -1e-12)) {
+    set.seed(7)
+    expect_lt(abs(mean(rlkd(n, 1e8, 2, beta)) / 1e8 - 1), 6.5e-6)
+  }
+})
+
+test_that("rlkd has the requested probability of 0 for beta far below 0", {
+  n <- 20000
+  for (beta in c(-1e10, -6e15, -1e17)) {
+    phi <- 2 * (1 - beta)
+    mu <- -beta / 10
+    p0 <- dlkd(0, mu, phi, beta)
+    set.seed(3)
+    # Draws above the int range are NA; exceeded with probability 8e-11 per beta
+    z <- suppressWarnings(rlkd(n, mu, phi, beta, method = "branching"))
+    expect_lt(abs(mean(!is.na(z) & z == 0) - p0) / sqrt(p0 * (1 - p0) / n), 6.5)
+  }
+})
+
+test_that("dlkd is correct where A(y), or its ratio to y, is below the normal doubles", {
+  # References from the product formula in multiple precision
+  x <- c(1e39, 1e40, 1e41, 1e50, 3, 17, 1e20, 1e300, 5, 1e10)
+  mu <- c(rep(1e-300, 4), 2^-1074, 2^-1050, 2^-1000, 2^-60, 2^-1074, 2^-1000)
+  phi <- c(rep(2^53, 4), 2, 2^22, 4, 2, 1, 1)
+  beta <- c(rep(1 - 2^-53, 4), 0.5, 1 - 2^22, -3, 0.5, 0, 0)
+  ref <- c(-1.1102230246251565351e23, -1.1102230246251566358e24, -1.1102230246251566089e25,
+           -1.1102230246251566868e34, -747.618125751729208, -745.886994719015308, -2.87682072451780935e19,
+           -6.93147180559945346e299, -3726.98785134968836, -7151730314911.28953)
+  for (truncate in c(FALSE, TRUE)) {
+    expect_silent(lp <- dlkd(x, mu, phi, beta, log = TRUE, truncate = truncate))
+    expect_lt(max(abs(lp / ref - 1)), 1e-15)
+    expect_identical(dlkd(x, mu, phi, beta, truncate = truncate), exp(lp))
+  }
+})
+
+test_that("Probabilities stay in [0, 1] at extreme parameters", {
+  g <- expand.grid(x = c(0, 1, 2, 1e5, 1e20, 1e300), mu = c(1e-320, 1e-300, 1, 1e100, 1e300),
+                   beta = c(-1e300, -1e17, -1, 0, 1e-300, 0.5, 1 - 2^-53), m = c(1, 1.5, 1e10))
+  g$phi <- g$m * pmax(1 - g$beta, 1 / (1 - g$beta))
+  lp <- suppressWarnings(dlkd(g$x, g$mu, g$phi, g$beta, log = TRUE))
+  expect_true(all(lp <= 0, na.rm = TRUE))
+  g <- g[g$mu <= 1, ] # sums at larger means can reach the limit on the number of terms
+  p <- suppressWarnings(plkd(g$x, g$mu, g$phi, g$beta))
+  expect_true(all(p >= 0 & p <= 1, na.rm = TRUE))
+})
+
+test_that("plkd is correct for the Poisson and NB1 laws at tiny means", {
+  # References by summation of the product formula in multiple precision
+  lu <- c(plkd(c(0, 2, 1e5), 1e-320, 1, 0, lower.tail = FALSE, log.p = TRUE),
+          plkd(c(0, 1e5), 1e-320, 2, -1, lower.tail = FALSE, log.p = TRUE),
+          plkd(1e10, 1e-300, 2, 0.5, lower.tail = FALSE, log.p = TRUE))
+  ref <- c(-736.827240890973906, -2212.27348214214977, -74734771.6511728684,
+           -737.19375381155557, -70063.0582423500751, -6931472519.40083192)
+  expect_lt(max(abs(lu / ref - 1)), 1e-15)
+})

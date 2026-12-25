@@ -804,14 +804,17 @@ constexpr int kNoDraw = std::numeric_limits<int>::min();
 template <typename URNG>
 inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
   const double tb = fold_beta_nonneg(beta); // tb in [0, 1)
-  const double omb = 1.0 - tb;
-  const double w = std::sqrt(omb / phi);
+  // 1 - tb, without the rounding of tb next to 1 for beta << 0
+  const double omb = (beta < 0.0) ? 1.0 / (1.0 - beta) : 1.0 - beta;
+  const double q = omb / phi; // can be subnormal or zero for beta << 0
+  const double w = (q > 1e-290) ? std::sqrt(q) : std::sqrt(omb) / std::sqrt(phi);
   const double a = mu * w;
   const double b_tilde = std::max(0.0, omb - w);
 
   // Totals are accumulated in 64 bits; every generation adds at least 1, so the loops are bounded
   std::int64_t y, total;
-  if (tb == 0.0) {
+  if (omb == 1.0) {
+    // For tb <= 2^-53 a negative binomial is within 2^-52 of the Poisson law of the same mean in total variation.
     // GPD exact branching (Consul & Famoye, 2006, Sec. 16.4, p. 326)
     y = draw_poisson_rng(a, rng);
     total = y;
@@ -821,11 +824,11 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
     }
   } else {
     // Exact NB branching via PGF (12.3)-(12.4)
-    y = draw_nbinom_rng(a / tb, omb, rng);
+    y = draw_nbinom_rng(a / tb, tb, omb, rng);
     total = y;
     const double ratio = b_tilde / tb;
     while (y > 0 && ratio > 0.0 && total <= kMaxCount && !detail::interrupted(1)) {
-      y = draw_nbinom_rng(ratio * static_cast<double>(y), omb, rng);
+      y = draw_nbinom_rng(ratio * static_cast<double>(y), tb, omb, rng);
       total += y;
     }
   }
@@ -835,7 +838,7 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
 // TRUE when the total progeny of the branching process has the requested law: non-truncated, without t_cap. The slack
 // 1e-12 covers phi computed as phi_min in other parameters, a change that no number of int draws can resolve.
 inline bool branching_applies(double phi, double beta, bool truncate, int t_cap) noexcept {
-  return phi >= phi_min_full(fold_beta_nonneg(beta)) - 1e-12 && !(truncate && t_cap > 0);
+  return phi >= phi_min_full(beta) - 1e-12 && !(truncate && t_cap > 0);
 }
 
 // Counts added one by one by the inversion sampler. A search on the distribution function costs ten to
@@ -877,7 +880,7 @@ inline int rlkd_auto(double mu, double phi, double beta,
   if (is_point_mass(mu, phi)) return 0;
   const double tb = fold_beta_nonneg(beta);
   if (branching_applies(phi, beta, truncate, t_cap) && (mu > 25.0 || tb > 0.6)) {
-    return rlkd_branching(mu, phi, tb, rng);
+    return rlkd_branching(mu, phi, beta, rng);
   }
   return rlkd_inversion(mu, phi, beta, truncate, t_cap, rng);
 }

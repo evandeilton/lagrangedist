@@ -341,7 +341,8 @@ may differ between compilers and platforms. The methods are
 \item \code{"inversion"}: sequential search of the cumulative probabilities
 (Consul and Famoye, 2006, pp. 317-318).
 \item \code{"branching"}: total progeny of a Galton-Watson branching process
-with Poisson (\eqn{\beta = 0}{beta = 0}) or negative binomial
+with Poisson (\eqn{\beta = 0}{beta = 0}, or \eqn{1 - \beta}{1 - beta}
+rounded to 1) or negative binomial
 generations (Consul and Famoye, 2006, Chapter 16). The total progeny has
 the requested distribution only for
 \eqn{\phi \ge \phi_{\min}(\beta)}{phi >= phi_min(beta)} without a

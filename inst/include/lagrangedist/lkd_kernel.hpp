@@ -116,7 +116,7 @@ struct Kernel {
     }
     th = b + be;
     a = mu * w;
-    if (y >= 2.0 && b >= 0.0 && a >= 1e-290) {
+    if (y >= 2.0 && b >= 0.0 && a >= 1e-290 && a >= 0x1p-1000 * y) {
       la = lbe = psif = lp0 = kNaN; // not used by logpmf(y)
       return;
     }
@@ -363,6 +363,7 @@ struct Kernel {
         - b * e / (2.0 - t) * (2.0 * detail::atanh_series(v2) + t);
     }
     const double l1 = (std::fabs(x) < 0.25) ? std::log1p(x) : std::log(p.y / p.M);
+    if (b == 0.0) return l1; // the logarithm in l2 can be infinite
     const double l2 = (be == 0.0) ? -e : (std::fabs(t) < 0.25) ? std::log1p(-t) / be
                                                                : std::log(p.A / (p.M * om)) / be;
     return l1 + b * l2;
@@ -405,6 +406,9 @@ struct Kernel {
       // A + beta >= A, so every factor is positive if A is
       if (b < 0.0 && !(p.A > 0.0)) return std::isnan(p.A) ? kNaN : -kInf;
       if (b < 0.0 && !(p.M < 1e300)) return logpmf_large(y);
+      // A or a quotient used below leaves the range of normal doubles
+      if (b >= 0.0 && p.A < 0x1p-1000 * y && (p.A < std::numeric_limits<double>::min()
+          || p.A / (p.M * om) == 0.0 || y / p.M == kInf)) return logpmf_small(y, p.A);
       const double br = (be == 0.0) ? 0.0 : detail::stirling_rem(p.A / be) - detail::stirling_rem(p.M / be);
       const double tail = detail::stirling_rem(y) + br + rate(p) + kLogSqrt2Pi;
       // For b >= 0 every term of -log P is nonnegative
@@ -421,6 +425,12 @@ struct Kernel {
     return la - std::log(p.M) - y * std::log1p(p.d / p.M) + z * (lNo - 1.0)
       - std::lgamma(z + 2.0) + (lE - lbe) + detail::stirling_rem(N) - detail::stirling_rem(y)
       + 0.5 * ((N < kInf) ? std::log(N / y) : std::log(p.M / y) - lbe);
+  }
+
+  // logpmf(y) for b >= 0, y >= 2 and A negligible against beta or against y (1 - beta): the factors A + beta j
+  // are beta j to rounding, so that P(y) = a beta^(y-1) / y; for beta = 0, P(y) = a^y e^-a / y!
+  double logpmf_small(double y, double A) const noexcept {
+    return (be == 0.0) ? y * la - std::lgamma(y + 1.0) - A : la + (y - 1.0) * lbe - std::log(y);
   }
 
   // logpmf(y) for b < 0 and A >= beta where A or M can overflow: J is homogeneous of degree 1 in (y, mu),

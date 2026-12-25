@@ -222,12 +222,12 @@ inline std::int64_t draw_poisson_rng(double lam, URNG& rng) {
 }
 
 // Thread-safe Negative Binomial(size = r_nb > 0, prob = p_nb in (0, 1)) via Gamma-Poisson mixture;
-// -1 when the draw exceeds the int range
+// -1 when the draw exceeds the int range. q_nb = 1 - p_nb is supplied, since the difference loses digits near p_nb = 1
 template <typename URNG>
-inline std::int64_t draw_nbinom_rng(double r_nb, double p_nb, URNG& rng) {
+inline std::int64_t draw_nbinom_rng(double r_nb, double q_nb, double p_nb, URNG& rng) {
   if (r_nb <= 0.0) return 0;
   if (!std::isfinite(r_nb)) return -1;
-  std::gamma_distribution<double> gam(r_nb, (1.0 - p_nb) / p_nb);
+  std::gamma_distribution<double> gam(r_nb, q_nb / p_nb);
   const double lam = gam(rng);
   if (lam <= 0.0) return 0;
   return draw_poisson_rng(lam, rng);
