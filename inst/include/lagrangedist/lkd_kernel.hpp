@@ -121,7 +121,8 @@ struct Kernel {
       return;
     }
     la = (a < 1e-290 || a == kInf) ? std::log(mu) + std::log(w) : std::log(a);
-    lbe = (bi == 0.0) ? -kInf : (bi > 0.0) ? std::log(bi) : -std::log1p(1.0 / abi);
+    // Up to 2^-1024 the reciprocal overflows, and be is |bi| to rounding
+    lbe = (bi == 0.0) ? -kInf : (bi > 0.0 || abi <= 0x1p-1024) ? std::log(abi) : -std::log1p(1.0 / abi);
     const double ps = (bi == 0.0) ? -1.0 : std::log1p(-bi) / bi;
     lp0 = (mu * W.h < kInf) ? mu * W.h * ps : mu * (W.h * ps);
     psif = ps * K;
@@ -203,21 +204,23 @@ struct Kernel {
   }
 
   // The same at phi = 1 for mu, t = |bi| < 2^-300, exact for y <= 2^105: the terms of order 0 cancel, and
-  // the first nonzero one of orders 1, 2 and 3 in (mu, t) decides.
+  // the first nonzero one of orders 1, 2 and 3 in (mu, t) decides, except for A(2) + beta.
   double g_sign_small(DD y, int sh, int& sc) const noexcept {
     int e = -std::ilogb(std::max(mu, abi));
-    e += e % 2;
+    e += e % 2 - 2; // u, t < 1, so that t y is finite
     const double u = std::ldexp(mu, e), t = std::ldexp(abi, e), s = (bi > 0.0) ? 1.0 : -1.0;
-    Expansion Y, U, V, P, YV, D, G;
+    sc = e;
+    // G = 4 mu + t^2 to a relative 2^-297: the orders do not cancel, and t^2 is the larger one for mu < t^2 / 4
+    if (sh == 1 && y.h == 2.0 && y.l == 0.0) return 4.0 * u + t * abi;
+    Expansion Y, U, V, P, YV, D;
     Y.add(y); U.add(u); V.add(t); // first order: y {2 u - t (y - 2 sh)}
     const DD y2 = detail::dd_shift(y, -2.0 * sh), y1 = detail::dd_shift(y, -1.0 * sh);
     D.add(detail::two_prod(t, -y2.l));
     D.add(detail::two_prod(t, -y2.h));
     D.add(2.0 * u);
-    G.add_product(Y, D);
-    double g = G.value();
-    sc = e;
-    if (g != 0.0) return g;
+    double g = D.value();
+    // The product can overflow only for y far beyond the support
+    if (g != 0.0) return std::max(y.h * g, -std::numeric_limits<double>::max());
     Expansion G2; // second order: t^2 (y - sh)^2 - 2 t y u - u^2, or sh t^2 + 2 t y u - u^2 for bi < 0
     if (bi > 0.0) P.add(detail::two_prod(t, y1.l));
     P.add(detail::two_prod(t, (bi > 0.0) ? y1.h : static_cast<double>(sh)));
@@ -356,6 +359,10 @@ struct Kernel {
 
   // J'(y) = log(y/M) + (b/beta) log{A / (M om)} without the cancellation of its linear parts
   double rate_d1(const Point& p) const noexcept {
+    if (unit_limit(p)) { // b / beta = -1/2
+      const UnitPoint q = unit_point(DD{p.y, 0.0});
+      return std::log(p.y) - std::log(q.M) + q.k * kLn2 - 0.5 * std::log(q.A / q.M);
+    }
     const double x = p.d / p.M, e = p.d / (p.M * om), t = be * e;
     if (std::fabs(x) < 0.25 && std::fabs(t) < 0.25) {
       const double v = x / (2.0 + x), v2 = -t / (2.0 - t);
@@ -402,6 +409,7 @@ struct Kernel {
     const Point p = point(y2);
     if (pt) *pt = p;
     if (y == 1.0 && y2.l == 0.0) return la + p.A * psif;
+    if (unit_limit(p)) return logpmf_unit(y2);
     if (b >= 0.0 || be == 0.0 || p.A >= be) {
       // A + beta >= A, so every factor is positive if A is
       if (b < 0.0 && !(p.A > 0.0)) return std::isnan(p.A) ? kNaN : -kInf;
@@ -417,7 +425,7 @@ struct Kernel {
     }
     double lE;
     const double E = near(y2, 1, &lE);
-    if (!(E > 0.0)) return std::isnan(E) ? kNaN : -kInf;
+    if (!(E > 0.0)) return (std::isnan(E) && !(abi < 0x1p-100 && beyond_end(y))) ? kNaN : -kInf;
     // Near the support end, |A| < beta: Gamma(A/beta + 1) is kept, so that the only vanishing
     // quantity, A + beta, enters once as a logarithm
     const double z = p.A / be, N = p.M / be;
@@ -427,10 +435,56 @@ struct Kernel {
       + 0.5 * ((N < kInf) ? std::log(N / y) : std::log(p.M / y) - lbe);
   }
 
+  // TRUE if a count far below y is known to be outside the support, so that y is outside too: A decreases for
+  // b < 0. Used where the sign of A(y) + beta cannot be formed.
+  bool beyond_end(double y) const noexcept {
+    for (double m = std::floor(y * 0x1p-16); m >= 2.0; m = std::floor(m * 0x1p-16)) {
+      const double E = near(DD{m, 0.0}, 1);
+      if (!std::isnan(E)) return E <= 0.0;
+    }
+    return false;
+  }
+
   // logpmf(y) for b >= 0, y >= 2 and A negligible against beta or against y (1 - beta): the factors A + beta j
   // are beta j to rounding, so that P(y) = a beta^(y-1) / y; for beta = 0, P(y) = a^y e^-a / y!
   double logpmf_small(double y, double A) const noexcept {
     return (be == 0.0) ? y * la - std::lgamma(y + 1.0) - A : la + (y - 1.0) * lbe - std::log(y);
+  }
+
+  // Points with y >= 2 at phi = 1 and tiny beta where A and M can be subnormal or y/M can overflow
+  bool unit_limit(const Point& p) const noexcept {
+    return phi == 1.0 && b < 0.0 && abi < 0x1p-300 && p.y >= 2.0 && (mu < 0x1p-300 || p.y / p.M == kInf);
+  }
+  // t = |bi|, A = mu - t y/2 and M = mu + t y/2, their values at phi = 1 to first order, multiplied by 2^k
+  struct UnitPoint { int k; double t, A, M; };
+  UnitPoint unit_point(DD y) const noexcept {
+    const int k = -std::ilogb(std::max(mu, abi));
+    const double u = std::ldexp(mu, k), t = std::ldexp(abi, k);
+    const DD h = detail::two_prod(0.5 * t, y.h);
+    return {k, t, detail::dd_add(detail::two_sum(u, -h.h), DD{-h.l - 0.5 * t * y.l, 0.0}).h, u + h.h};
+  }
+
+  // logpmf(y) where unit_limit() holds, with t = |bi| and z = mu/t - y/2:
+  //   P(y) = (mu/y!) prod_{j=1}^{y-1} (mu + t (j - y/2)) = mu t^(y-1) Gamma(z + y) / {y! Gamma(z + 1)}
+  // to a relative 2^-240 of log P(y); only the factor j = 1 can vanish at this order, and it is that of near().
+  // The terms of order y log(y/M) have one sign.
+  double logpmf_unit(DD y2) const noexcept {
+    const double y = y2.h;
+    double lE;
+    const double E = near(y2, 1, &lE);
+    if (!(E > 0.0)) return std::isnan(E) ? kNaN : -kInf;
+    const UnitPoint q = unit_point(y2);
+    const double lm = std::log(mu), ly = std::log(y), lM = std::log(q.M) - q.k * kLn2;
+    // Rounding must not move z below its limit
+    const double z = std::max(q.A / q.t, -1.0), N = q.M / q.t, sy = detail::stirling_rem(y);
+    if (z >= 1.0) {
+      // v = y/z is formed without z, which can overflow
+      const double lA = std::log(q.A) - q.k * kLn2, v = y * q.t / q.A;
+      return lm - 0.5 * (ly + lM + lA) - kLogSqrt2Pi - y * (ly - lM) + y * (std::log1p(v) / v)
+        - sy - detail::stirling_rem(z) + detail::stirling_rem(N);
+    }
+    return lm - lM - y * (ly - lM) + z * (std::log(N) - 1.0) - std::lgamma(z + 2.0) + (lE - std::log(abi))
+      + detail::stirling_rem(N) - sy + 0.5 * std::log(N / y);
   }
 
   // logpmf(y) for b < 0 and A >= beta where A or M can overflow: J is homogeneous of degree 1 in (y, mu),

@@ -204,16 +204,23 @@ test_that("the support at phi = 1 ends near 2 mu / |beta| for beta below 2^-800"
   expect_identical(is.finite(lp), c(FALSE, TRUE, TRUE))
 })
 
-test_that("a log-probability that cannot be formed gives NaN with a warning, not a bound", {
-  # The first count is inside the support, but its smallest factor is below the smallest subnormal number
+test_that("dlkd is correct where A(y) is below the smallest subnormal number", {
+  # Each count is the last double of its support. References from the product formula in multiple precision
   x <- c(0x1.ccbcc676d1008p+834, 0x1.596cf2b917025p+949)
   mu <- c(0x1.1ff5fc0a42a05p-236, 0x1.596cf2b917025p-122)
   beta <- c(-20, -16) * 2^-1074
-  expect_warning(d <- dlkd(x, mu, 1, beta, truncate = TRUE), "NaNs produced")
-  expect_warning(z <- dzilkd(x, mu, 1, beta, pi = 0.5, truncate = TRUE), "NaNs produced")
-  expect_identical(c(d, z), rep(NaN, 4))
+  expect_silent(lp <- dlkd(x, mu, 1, beta, truncate = TRUE, log = TRUE))
+  expect_lt(max(abs(lp / c(-0x1.4d9ac8f1c8abbp+844, -0x1.f45f75b409236p+958) - 1)), 2e-15)
+  expect_silent(d <- c(dlkd(x, mu, 1, beta, truncate = TRUE), dzilkd(x, mu, 1, beta, pi = 0.5, truncate = TRUE)))
+  expect_identical(d, rep(0, 4))
+})
+
+test_that("a probability that cannot be formed gives NaN with a warning, not a bound", {
   # The normalizer is not resolved
   m <- 2^110
+  expect_warning(d <- dlkd(m, m, 1e-31, 0, truncate = TRUE), "NaNs produced")
+  expect_warning(z <- dzilkd(m, m, 1e-31, 0, pi = 0.5, truncate = TRUE), "NaNs produced")
+  expect_identical(c(d, z), rep(NaN, 2))
   expect_warning(p <- pzilkd(m, m, 1e-31, 0, pi = 0.5, truncate = TRUE), "NaNs produced")
   expect_identical(p, NaN)
   expect_identical(pzilkd(m, m, 1e-31, 0, pi = 1, truncate = TRUE), 1)

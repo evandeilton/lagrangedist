@@ -77,3 +77,56 @@ test_that("plkd is correct for the Poisson and NB1 laws at tiny means", {
            -0x1.7098ccecc60dap+9, -0x1.11af0ee8f87cdp+16, -0x1.9d25e087669cfp+32)
   expect_lt(max(abs(lu / ref - 1)), 1e-15)
 })
+
+# Laws with phi = 1 and |beta| < 2^-300, whose mass is that of the product mu prod_j (mu + |beta| (j - y / 2)) / y!
+tiny_beta <- data.frame(
+  y = c(2, 2, 2, 2, 2, 4, 3, 3, 3, 4, 5, 17, 2^915, 2^1009, 2^990, 2^60),
+  mu = c(2^-697, 2^-697, 1.5 * 2^-990, 2^-1074, 2^-600, 1.125 * 2^-1042, 3 * 2^-1074, 3 * 2^-1074,
+         2^-500, 2^-500, 1.5 * 2^-400, 1.5 * 2^-1040, 1.25 * 2^-145, 1.5 * 2^-20, 2^-10, 2^-900),
+  beta = c(2^-332, -2^-332, 1.5 * 2^-331, -1.25 * 2^-440, 2^-301, 1.5 * 2^-1043, 2^-1074, -2^-1074,
+           2^-499, 2^-500, -2^-400, -2^-1042, 1.0625 * 2^-1060, -1.5 * 2^-1050, 2^-1074, 2^-970),
+  # From the product formula in multiple precision
+  ref = c(-0x1.d8b9f3da33f2cp+9, -0x1.d8b9f3da33f2cp+9, -0x1.1e7c4cd1011a5p+10, -0x1.5302bc56961f3p+10,
+          -0x1.a0345eac9fa2dp+9, -0x1.698aa107900b7p+11, -0x1.16fb0494d2040p+11, -0x1.16fb0494d2040p+11,
+          -0x1.5b0582ffee71cp+10, -0x1.0480303ff4941p+11, -0x1.a074cd9100817p+10, -Inf,
+          -0x1.6ec5bab53eff1p+924, -0x1.63ebe6e3b5ac5p+1018, -0x1.5a12d6d005c94p+999, -0x1.4c35ecf0feba6p+69))
+
+test_that("dlkd is correct at phi = 1 for beta next to 0 and tiny means", {
+  expect_reference <- function(lp, ref) {
+    expect_identical(is.finite(lp), is.finite(ref))
+    k <- is.finite(ref)
+    expect_lt(max(abs(lp[k] / ref[k] - 1)), 2e-15)
+    expect_identical(lp[!k], ref[!k])
+  }
+  for (truncate in c(FALSE, TRUE)) {
+    with(tiny_beta, {
+      # Without truncation the call warns that phi is below its minimum
+      lp <- suppressWarnings(dlkd(y, mu, 1, beta, log = TRUE, truncate = truncate))
+      expect_reference(lp, ref)
+      expect_identical(suppressWarnings(dlkd(y, mu, 1, beta, truncate = truncate)), exp(lp))
+    })
+  }
+  expect_silent(with(tiny_beta, dlkd(y, mu, 1, beta, log = TRUE, truncate = TRUE)))
+})
+
+test_that("dlkd is 0 far beyond the end of the support for beta next to 0", {
+  x <- c(2^664, 2^1023, 2^900)
+  mu <- c(2^-664, 2^-664, 2^-691)
+  beta <- c(2^-332, 2^-332, -2^-166)
+  for (truncate in c(FALSE, TRUE)) {
+    expect_identical(suppressWarnings(dlkd(x, mu, 1, beta, log = TRUE, truncate = truncate)), rep(-Inf, 3))
+  }
+})
+
+test_that("plkd and qlkd agree with dlkd at phi = 1 for beta next to 0 and tiny means", {
+  # P(Y > y - 1) = P(y) to rounding
+  d <- tiny_beta[tiny_beta$y < 100, ]
+  for (truncate in c(FALSE, TRUE)) {
+    lu <- suppressWarnings(plkd(d$y - 1, d$mu, 1, d$beta, lower.tail = FALSE, log.p = TRUE, truncate = truncate))
+    k <- is.finite(d$ref)
+    expect_identical(is.finite(lu), k)
+    expect_lt(max(abs(lu[k] / d$ref[k] - 1)), 2e-15)
+    q <- suppressWarnings(qlkd(lu[k], d$mu[k], 1, d$beta[k], lower.tail = FALSE, log.p = TRUE, truncate = truncate))
+    expect_identical(q, d$y[k] - 1)
+  }
+})

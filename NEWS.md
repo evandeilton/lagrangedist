@@ -25,3 +25,5 @@
   accuracy next to the boundary of the parameter space and where `size * s + r` is
   close to 0.
 * `lkd_is_truncated()` compares `phi` with its minimum exactly for every `beta`.
+* `dlkd()`, `plkd()` and `qlkd()` keep their relative accuracy at `phi = 1` for every
+  nonzero `beta` next to 0, down to the smallest double, also with means below 1e-90.
