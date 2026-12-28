@@ -1,5 +1,11 @@
 # lagrangedist
 
+<!-- badges: start -->
+[![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
+[![R-CMD-check](https://github.com/evandeilton/lagrangedist/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/evandeilton/lagrangedist/actions/workflows/R-CMD-check.yaml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+<!-- badges: end -->
+
 Discrete distributions for counts and bounded counts described by Consul and
 Famoye (2006), [doi:10.1007/0-8176-4477-6](https://doi.org/10.1007/0-8176-4477-6).
 
