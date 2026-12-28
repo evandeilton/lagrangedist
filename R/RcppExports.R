@@ -69,6 +69,22 @@ lkd_deriv_test_cpp <- function(y, mu, phi, beta, truncate = FALSE, t_cap = -1L) 
     .Call(`_lagrangedist_lkd_deriv_test_cpp`, y, mu, phi, beta, truncate, t_cap)
 }
 
+random_variate_test_cpp <- function(n, kind, a = 0.0, q = 0.5) {
+    .Call(`_lagrangedist_random_variate_test_cpp`, n, kind, a, q)
+}
+
+random_math_test_cpp <- function(kind, x, lam = 10.0) {
+    .Call(`_lagrangedist_random_math_test_cpp`, kind, x, lam)
+}
+
+poisson_hat_test_cpp <- function(lam) {
+    .Call(`_lagrangedist_poisson_hat_test_cpp`, lam)
+}
+
+alias_table_test_cpp <- function(n, p, s, r) {
+    .Call(`_lagrangedist_alias_table_test_cpp`, n, p, s, r)
+}
+
 lkd_real_deriv_test_cpp <- function(y, mu, phi, beta) {
     .Call(`_lagrangedist_lkd_real_deriv_test_cpp`, y, mu, phi, beta)
 }

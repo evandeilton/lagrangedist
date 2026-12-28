@@ -573,8 +573,12 @@ struct AliasTable {
     }
     if (std::isnan(sum_p.value())) return false;
     const double factor = static_cast<double>(K) / sum_p.value();
+    // An entry equal to 1 up to rounding is set to 1, since the pairing below depends on the side it falls on.
+    // Each such step moves a probability by at most 2^-46, and the moves add up along the table.
+    const double tie = std::min(static_cast<double>(K) * 0x1p-46, 0x1p-30);
+    const auto snap = [tie](double v) { return (std::fabs(v - 1.0) <= tie) ? 1.0 : v; };
     for (int k = 0; k < K; ++k) {
-      scaled[k] *= factor;
+      scaled[k] = snap(scaled[k] * factor);
       if (scaled[k] < 1.0) small_idx.push_back(k);
       else large_idx.push_back(k);
     }
@@ -583,7 +587,7 @@ struct AliasTable {
       int g = large_idx.back(); large_idx.pop_back();
       prob[l] = scaled[l];
       alias[l] = g;
-      scaled[g] = (scaled[g] + scaled[l]) - 1.0;
+      scaled[g] = snap((scaled[g] + scaled[l]) - 1.0);
       if (scaled[g] < 1.0) small_idx.push_back(g);
       else large_idx.push_back(g);
     }

@@ -217,7 +217,13 @@ obtained as \code{1 - F(q)}. \code{qqpd2} returns the smallest integer \eqn{y}{y
 \section{Random generation}{
 
 \code{rqpd2} uses uniform numbers from the R random number generator, so results
-are reproducible with \code{\link[base:set.seed]{base::set.seed()}} and do not depend on \code{n.threads}.
+are reproducible with \code{\link[base:set.seed]{base::set.seed()}} and do not depend on \code{n.threads}. The
+stream depends only on the seed and the arguments, not on the platform or its C++
+library, unless a uniform number falls within rounding error of a computed
+probability. The numbers of the default generator of R are multiples of
+\eqn{2^{-32}}{2^-32}, so this event has probability at most \code{size} /
+\eqn{2^{32}}{2^32} per draw by inversion and at most \eqn{2^{-32}}{2^-32} per draw
+by the alias method.
 \code{method = "inversion"} searches the cumulative probabilities (Consul and
 Famoye, 2006, pp. 317-318) with one uniform number per draw.
 \code{method = "alias"} builds one table of Walker (1977) for each distinct set of

@@ -204,9 +204,16 @@
 #' @section Random generation:
 #' `rlkd` draws one 64-bit seed from the R random number generator and gives
 #' each observation its own C++ `std::mt19937_64` stream. Results are
-#' reproducible with [base::set.seed()] and do not depend on `n.threads`; because the
-#' C++ standard does not fix the algorithms of its distribution classes, they
-#' may differ between compilers and platforms. The methods are
+#' reproducible with [base::set.seed()] and do not depend on `n.threads`. With
+#' branching the stream depends only on the seed and the arguments, not on the
+#' platform or its C++ library: Poisson, negative binomial and gamma variates
+#' (\enc{Hörmann}{Hoermann}, 1993; Marsaglia and Tsang, 2000) are computed from the output
+#' of the engine by operations whose rounding is fixed by the IEEE 754 standard. This requires
+#' double arithmetic rounded to nearest, without extended-precision evaluation and
+#' without compiler options that change values, such as `-ffast-math`. With inversion
+#' the same holds unless a uniform number falls within rounding error of a cumulative
+#' probability; the probability of this event is of the order of 1e-15 times one plus the
+#' standard deviation of the counts, per draw. The methods are
 #' \itemize{
 #'   \item `"inversion"`: sequential search of the cumulative probabilities
 #'     (Consul and Famoye, 2006, pp. 317-318).
@@ -277,9 +284,17 @@
 #' distributions. *Communications in Statistics - Theory and Methods*, 25(2),
 #' 415-434. \doi{10.1080/03610929608831704}
 #'
+#' \enc{Hörmann}{Hoermann}, W. (1993). The transformed rejection method for generating Poisson
+#' random variables. *Insurance: Mathematics and Economics*, 12(1), 39-45.
+#' \doi{10.1016/0167-6687(93)90997-4}
+#'
 #' Jain, G. C. and Consul, P. C. (1971). A generalized negative binomial
 #' distribution. *SIAM Journal on Applied Mathematics*, 21(4), 501-513.
 #' \doi{10.1137/0121056}
+#'
+#' Marsaglia, G. and Tsang, W. W. (2000). A simple method for generating gamma
+#' variables. *ACM Transactions on Mathematical Software*, 26(3), 363-372.
+#' \doi{10.1145/358407.358414}
 #'
 #' @seealso [dzilkd()] for the zero-inflated form; [lkd_is_truncated()] and
 #'   [lkd_support_end()] for the truncated regime; [dpois()] and [dnbinom()] for
@@ -380,7 +395,9 @@ NULL
 #' \eqn{F(q) = \pi + (1 - \pi) F_{LKD}(q)}{F(q) = pi + (1 - pi) F_LKD(q)} for
 #' \eqn{q \ge 0}{q >= 0}. `rzilkd` returns a structural zero with probability
 #' `pi` and otherwise draws from the LKD as `rlkd` does with
-#' `method = "auto"`.
+#' `method = "auto"`. As described there, its stream depends only on the seed and the
+#' arguments, not on the platform or its C++ library, except for draws by inversion whose
+#' uniform number falls within rounding error of a cumulative probability.
 #'
 #' @inheritParams lkd
 #' @param pi Numeric vector of zero-inflation probabilities in

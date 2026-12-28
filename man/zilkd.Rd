@@ -142,7 +142,9 @@ The distribution and quantile functions are obtained from those of the LKD:
 \eqn{F(q) = \pi + (1 - \pi) F_{LKD}(q)}{F(q) = pi + (1 - pi) F_LKD(q)} for
 \eqn{q \ge 0}{q >= 0}. \code{rzilkd} returns a structural zero with probability
 \code{pi} and otherwise draws from the LKD as \code{rlkd} does with
-\code{method = "auto"}.
+\code{method = "auto"}. As described there, its stream depends only on the seed and the
+arguments, not on the platform or its C++ library, except for draws by inversion whose
+uniform number falls within rounding error of a cumulative probability.
 }
 \examples{
 y <- 0:500

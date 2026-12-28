@@ -4,10 +4,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <random>
 #include <algorithm>
 #include <RcppArmadillo.h>
 #include "math_utils.hpp"
+#include "random.hpp"
 #include "lkd_kernel.hpp"
 
 namespace lagrangedist {
@@ -18,6 +18,7 @@ using detail::log1m_exp;
 using detail::CompensatedSum;
 using detail::draw_poisson_rng;
 using detail::draw_nbinom_rng;
+using detail::rounded_product;
 
 // Smooth psi(beta) = log(1 - beta) / beta, C^inf at beta = 0
 inline double psi(double beta) noexcept {
@@ -808,7 +809,7 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
   const double omb = (beta < 0.0) ? 1.0 / (1.0 - beta) : 1.0 - beta;
   const double q = omb / phi; // can be subnormal or zero for beta << 0
   const double w = (q > 1e-290) ? std::sqrt(q) : std::sqrt(omb) / std::sqrt(phi);
-  const double a = mu * w;
+  const double a = rounded_product(mu, w);
   const double b_tilde = std::max(0.0, omb - w);
 
   // Totals are accumulated in 64 bits; every generation adds at least 1, so the loops are bounded
@@ -819,7 +820,7 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
     y = draw_poisson_rng(a, rng);
     total = y;
     while (y > 0 && b_tilde > 0.0 && total <= kMaxCount && !detail::interrupted(1)) {
-      y = draw_poisson_rng(b_tilde * static_cast<double>(y), rng);
+      y = draw_poisson_rng(rounded_product(b_tilde, static_cast<double>(y)), rng);
       total += y;
     }
   } else {
@@ -828,7 +829,7 @@ inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
     total = y;
     const double ratio = b_tilde / tb;
     while (y > 0 && ratio > 0.0 && total <= kMaxCount && !detail::interrupted(1)) {
-      y = draw_nbinom_rng(ratio * static_cast<double>(y), tb, omb, rng);
+      y = draw_nbinom_rng(rounded_product(ratio, static_cast<double>(y)), tb, omb, rng);
       total += y;
     }
   }
@@ -849,8 +850,7 @@ constexpr int kSequentialDraw = 4096;
 template <typename URNG>
 inline int rlkd_inversion(double mu, double phi, double beta,
                           bool truncate, int t_cap, URNG& rng) {
-  std::uniform_real_distribution<double> unif(0.0, 1.0);
-  const double u = unif(rng);
+  const double u = detail::draw_uniform_rng(rng);
   const Law law(mu, phi, beta, truncate, t_cap);
   if (std::isnan(law.log_z)) return kNoDraw;
   const double w = std::sqrt((1.0 - beta) / phi), a = mu * w, b = 1.0 - beta - w;

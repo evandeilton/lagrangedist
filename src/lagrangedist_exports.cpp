@@ -4,6 +4,7 @@
 #include <array>
 #include <map>
 #include <numeric>
+#include <random>
 #include <vector>
 #ifdef _OPENMP
 #include <omp.h>
@@ -811,8 +812,7 @@ IntegerVector rzilkd_cpp(int n_draws,
     }
     uint64_t seed_i = master_seed + static_cast<uint64_t>(i) * 0x9e3779b97f4a7c15ULL;
     std::mt19937_64 rng(detail::splitmix64(seed_i));
-    std::uniform_real_distribution<double> unif(0.0, 1.0);
-    if (unif(rng) < pii) {
+    if (detail::draw_uniform_rng(rng) < pii) {
       pout[i] = 0;
     } else {
       pout[i] = lkd::rlkd_auto(mui, phii, betai, truncate, t_cap, rng);
@@ -872,6 +872,48 @@ List lkd_deriv_test_cpp(int y, double mu, double phi, double beta, bool truncate
       d.h_mubeta, d.h_phibeta, d.h_betabeta
     ).begin())
   );
+}
+
+// Draws of one variate of random.hpp: 0 = uniform, 1 = normal, 2 = gamma(a), 3 = Poisson(a),
+// 4 = negative binomial(size = a, prob = 1 - q)
+// [[Rcpp::export]]
+NumericVector random_variate_test_cpp(int n, int kind, double a = 0.0, double q = 0.5) {
+  std::mt19937_64 rng(draw_master_seed());
+  NumericVector out(n);
+  for (double& z : out) {
+    z = (kind == 0) ? detail::draw_uniform_rng(rng) : (kind == 1) ? detail::draw_normal_rng(rng)
+      : (kind == 2) ? detail::draw_gamma_rng(a, rng)
+      : static_cast<double>(kind == 3 ? detail::draw_poisson_rng(a, rng) : detail::draw_nbinom_rng(a, q, 1.0 - q, rng));
+  }
+  return out;
+}
+
+// Functions of random.hpp at x: 0 = log, 1 = exp, 2 = log(1 + x) - x + x^2/2 - x^3/3, 3 = Poisson(lam) probability
+// [[Rcpp::export]]
+NumericVector random_math_test_cpp(int kind, const NumericVector& x, double lam = 10.0) {
+  NumericVector out(x.size());
+  for (R_xlen_t i = 0; i < x.size(); ++i) {
+    out[i] = (kind == 0) ? detail::log_arith(x[i]) : (kind == 1) ? detail::exp_arith(x[i])
+      : (kind == 2) ? detail::log1p_remainder(x[i]) : detail::poisson_pmf_arith(x[i], lam);
+  }
+  return out;
+}
+
+// Constants of the Poisson rejection sampler at the mean lam
+// [[Rcpp::export]]
+NumericVector poisson_hat_test_cpp(double lam) {
+  const detail::PoissonHat h(lam);
+  const double center = h.center, s_accept = h.s_accept, s_reject = h.s_reject;
+  return NumericVector::create(_["a"] = h.a, _["b"] = h.b, _["hat"] = h.hat, _["squeeze"] = h.squeeze,
+                               _["center"] = center, _["s.accept"] = s_accept, _["s.reject"] = s_reject);
+}
+
+// Alias table of a QPD-II law: probability of keeping each count, and the count (from 0) taken otherwise
+// [[Rcpp::export]]
+List alias_table_test_cpp(int n, double p, double s, double r) {
+  qpd2::AliasTable t;
+  if (!t.build(n, p, s, r)) return List();
+  return List::create(_["prob"] = t.prob, _["alias"] = t.alias);
 }
 
 // Derivatives at a count held by a double or at a real y >= 10

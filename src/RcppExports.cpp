@@ -302,6 +302,58 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// random_variate_test_cpp
+NumericVector random_variate_test_cpp(int n, int kind, double a, double q);
+RcppExport SEXP _lagrangedist_random_variate_test_cpp(SEXP nSEXP, SEXP kindSEXP, SEXP aSEXP, SEXP qSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< int >::type kind(kindSEXP);
+    Rcpp::traits::input_parameter< double >::type a(aSEXP);
+    Rcpp::traits::input_parameter< double >::type q(qSEXP);
+    rcpp_result_gen = Rcpp::wrap(random_variate_test_cpp(n, kind, a, q));
+    return rcpp_result_gen;
+END_RCPP
+}
+// random_math_test_cpp
+NumericVector random_math_test_cpp(int kind, const NumericVector& x, double lam);
+RcppExport SEXP _lagrangedist_random_math_test_cpp(SEXP kindSEXP, SEXP xSEXP, SEXP lamSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type kind(kindSEXP);
+    Rcpp::traits::input_parameter< const NumericVector& >::type x(xSEXP);
+    Rcpp::traits::input_parameter< double >::type lam(lamSEXP);
+    rcpp_result_gen = Rcpp::wrap(random_math_test_cpp(kind, x, lam));
+    return rcpp_result_gen;
+END_RCPP
+}
+// poisson_hat_test_cpp
+NumericVector poisson_hat_test_cpp(double lam);
+RcppExport SEXP _lagrangedist_poisson_hat_test_cpp(SEXP lamSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type lam(lamSEXP);
+    rcpp_result_gen = Rcpp::wrap(poisson_hat_test_cpp(lam));
+    return rcpp_result_gen;
+END_RCPP
+}
+// alias_table_test_cpp
+List alias_table_test_cpp(int n, double p, double s, double r);
+RcppExport SEXP _lagrangedist_alias_table_test_cpp(SEXP nSEXP, SEXP pSEXP, SEXP sSEXP, SEXP rSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< double >::type p(pSEXP);
+    Rcpp::traits::input_parameter< double >::type s(sSEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    rcpp_result_gen = Rcpp::wrap(alias_table_test_cpp(n, p, s, r));
+    return rcpp_result_gen;
+END_RCPP
+}
 // lkd_real_deriv_test_cpp
 List lkd_real_deriv_test_cpp(double y, double mu, double phi, double beta);
 RcppExport SEXP _lagrangedist_lkd_real_deriv_test_cpp(SEXP ySEXP, SEXP muSEXP, SEXP phiSEXP, SEXP betaSEXP) {
@@ -350,6 +402,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lagrangedist_rzilkd_cpp", (DL_FUNC) &_lagrangedist_rzilkd_cpp, 8},
     {"_lagrangedist_qpd2_deriv_test_cpp", (DL_FUNC) &_lagrangedist_qpd2_deriv_test_cpp, 5},
     {"_lagrangedist_lkd_deriv_test_cpp", (DL_FUNC) &_lagrangedist_lkd_deriv_test_cpp, 6},
+    {"_lagrangedist_random_variate_test_cpp", (DL_FUNC) &_lagrangedist_random_variate_test_cpp, 4},
+    {"_lagrangedist_random_math_test_cpp", (DL_FUNC) &_lagrangedist_random_math_test_cpp, 3},
+    {"_lagrangedist_poisson_hat_test_cpp", (DL_FUNC) &_lagrangedist_poisson_hat_test_cpp, 1},
+    {"_lagrangedist_alias_table_test_cpp", (DL_FUNC) &_lagrangedist_alias_table_test_cpp, 4},
     {"_lagrangedist_lkd_real_deriv_test_cpp", (DL_FUNC) &_lagrangedist_lkd_real_deriv_test_cpp, 4},
     {"_lagrangedist_lkd_law_test_cpp", (DL_FUNC) &_lagrangedist_lkd_law_test_cpp, 5},
     {NULL, NULL, 0}

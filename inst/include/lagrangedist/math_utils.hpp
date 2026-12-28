@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <random>
 #include <algorithm>
 #include <utility>
 #include <vector>
@@ -204,33 +203,12 @@ inline double log_choose(int n, int k) noexcept {
        - std::lgamma(static_cast<double>(n - k) + 1.0);
 }
 
-// SplitMix64 seed mixer for deterministic per-thread std::mt19937_64 seeding
+// SplitMix64 seed mixer, which gives the std::mt19937_64 seed of each draw
 inline uint64_t splitmix64(uint64_t& x) noexcept {
   uint64_t z = (x += 0x9e3779b97f4a7c15ULL);
   z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
   z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
   return z ^ (z >> 31);
-}
-
-// Thread-safe Poisson(lam) draw; -1 when the draw is certain to exceed the int range
-// (lam > 4e9 is more than 4e4 standard deviations above INT_MAX) or lam is NaN
-template <typename URNG>
-inline std::int64_t draw_poisson_rng(double lam, URNG& rng) {
-  if (!(lam <= 4e9)) return -1;
-  std::poisson_distribution<std::int64_t> pois(lam);
-  return pois(rng);
-}
-
-// Thread-safe Negative Binomial(size = r_nb > 0, prob = p_nb in (0, 1)) via Gamma-Poisson mixture;
-// -1 when the draw exceeds the int range. q_nb = 1 - p_nb is supplied, since the difference loses digits near p_nb = 1
-template <typename URNG>
-inline std::int64_t draw_nbinom_rng(double r_nb, double q_nb, double p_nb, URNG& rng) {
-  if (r_nb <= 0.0) return 0;
-  if (!std::isfinite(r_nb)) return -1;
-  std::gamma_distribution<double> gam(r_nb, q_nb / p_nb);
-  const double lam = gam(rng);
-  if (lam <= 0.0) return 0;
-  return draw_poisson_rng(lam, rng);
 }
 
 } // namespace detail

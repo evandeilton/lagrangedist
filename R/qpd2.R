@@ -115,7 +115,13 @@
 #'
 #' @section Random generation:
 #' `rqpd2` uses uniform numbers from the R random number generator, so results
-#' are reproducible with [base::set.seed()] and do not depend on `n.threads`.
+#' are reproducible with [base::set.seed()] and do not depend on `n.threads`. The
+#' stream depends only on the seed and the arguments, not on the platform or its C++
+#' library, unless a uniform number falls within rounding error of a computed
+#' probability. The numbers of the default generator of R are multiples of
+#' \eqn{2^{-32}}{2^-32}, so this event has probability at most `size` /
+#' \eqn{2^{32}}{2^32} per draw by inversion and at most \eqn{2^{-32}}{2^-32} per draw
+#' by the alias method.
 #' `method = "inversion"` searches the cumulative probabilities (Consul and
 #' Famoye, 2006, pp. 317-318) with one uniform number per draw.
 #' `method = "alias"` builds one table of Walker (1977) for each distinct set of

@@ -27,3 +27,6 @@
 * `lkd_is_truncated()` compares `phi` with its minimum exactly for every `beta`.
 * `dlkd()`, `plkd()` and `qlkd()` keep their relative accuracy at `phi = 1` for every
   nonzero `beta` next to 0, down to the smallest double, also with means below 1e-90.
+* The streams of `rlkd()`, `rzilkd()`, `rqbd2()` and `rqpd2()` depend only on the seed and
+  the arguments, not on the platform or its C++ library, up to ties with a rounded
+  probability, which are described in the help pages.
