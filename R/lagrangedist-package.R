@@ -79,8 +79,11 @@
 #' minute at \eqn{\beta}{beta} near -1e6, and for smaller \eqn{\beta}{beta} the
 #' result can be not valid, because the number of terms is limited.
 #' `qpd2_deriv_scalar` requires
-#' at least one trial, and a derivative above the largest double, as for
-#' \eqn{p}{p} near 1e-310, is infinite.
+#' at least one trial. A derivative above the largest double, such as a second derivative
+#' for \eqn{p}{p} near 1e-160, is infinite with its sign, and `valid` is still `true`: the
+#' value and the other derivatives can be used, so a caller that needs finite derivatives
+#' has to check them. `qpd2_canonical_fisher_scalar` returns a matrix of `NaN` if the
+#' gradient at some count is infinite, as for \eqn{p}{p} near 1e-310.
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
