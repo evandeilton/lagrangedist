@@ -93,11 +93,6 @@ at least one trial, and a derivative above the largest double, as for
 }
 \section{Limitations}{
 
-A warning that leaves a function of the package through
-\code{tryCatch(warning = )} or \code{options(warn = 2)} keeps the memory of that call
-allocated until the end of the session. \code{\link[=suppressWarnings]{suppressWarnings()}} and
-\code{\link[=withCallingHandlers]{withCallingHandlers()}} with a restart do not have this effect.
-
 \code{n.threads} is passed to OpenMP without an upper limit. It should not exceed
 the number of processor cores: a value of many thousands can end the R session.
 }
