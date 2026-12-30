@@ -7,6 +7,7 @@ test_that("rlkd returns the counts below .Machine$integer.max and NA from there 
     expect_identical(rlkd(3, im - o, 1e-18, 0, truncate = TRUE), rep(as.integer(im - o), 3))
   }
   # The counts next to the end of the int range carry a negligible part of the law
+  set.seed(1) # at least one of three draws is beyond the range
   for (mu in c(im + 1, 1e12)) {
     expect_warning(z <- rlkd(3, mu, 0.5, 0, truncate = TRUE, method = "inversion"), "NAs produced")
     expect_true(all(is.na(z) | z > im - 2e6))
