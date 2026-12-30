@@ -1,3 +1,9 @@
+# lagrangedist (development version)
+
+* A call whose warning is caught with `tryCatch()`, or turned into an error by
+  `options(warn = 2)`, releases its memory. After such a warning in a sampler,
+  `.Random.seed` includes the numbers already used.
+
 # lagrangedist 0.1.1
 
 First release.

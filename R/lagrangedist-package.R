@@ -83,11 +83,6 @@
 #' \eqn{p}{p} near 1e-310, is infinite.
 #'
 #' @section Limitations:
-#' A warning that leaves a function of the package through
-#' `tryCatch(warning = )` or `options(warn = 2)` keeps the memory of that call
-#' allocated until the end of the session. [suppressWarnings()] and
-#' [withCallingHandlers()] with a restart do not have this effect.
-#'
 #' `n.threads` is passed to OpenMP without an upper limit. It should not exceed
 #' the number of processor cores: a value of many thousands can end the R session.
 #'

@@ -5,6 +5,7 @@
 #include <map>
 #include <numeric>
 #include <random>
+#include <string>
 #include <vector>
 #ifdef _OPENMP
 #include <omp.h>
@@ -22,9 +23,17 @@ static inline uint64_t draw_master_seed() {
   return (s1 << 32) ^ s2 ^ 0x9e3779b97f4a7c15ULL;
 }
 
+// Warning whose jump, when a handler catches it, first runs the destructors that release the vectors of the call
+static inline void warn(const std::string& message) {
+  Rcpp::unwindProtect([&message]() -> SEXP {
+    Rf_warning("%s", message.c_str());
+    return R_NilValue;
+  });
+}
+
 // NA vector with a warning, as base R samplers return for a zero-length parameter
 static inline IntegerVector na_draws(int n_draws) {
-  Rf_warning("NAs produced");
+  warn("NAs produced");
   return IntegerVector(n_draws, NA_INTEGER);
 }
 
@@ -33,7 +42,7 @@ static inline void warn_nonint(const NumericVector& x, bool found) {
   if (!found) return;
   for (R_xlen_t i = 0; i < x.size(); ++i) {
     if (detail::is_nonint(x[i])) {
-      Rf_warning("non-integer x = %f", x[i]);
+      warn(tfm::format("non-integer x = %f", x[i]));
       return;
     }
   }
@@ -110,8 +119,8 @@ NumericVector dqpd2_cpp(const NumericVector& x,
 
   scope.finish();
   warn_nonint(x, non_int_flag);
-  if (nan_domain_flag) Rf_warning("NaNs produced (QPD-II/QBD-II parameters invalid or beyond the range of double precision)");
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_domain_flag) warn("NaNs produced (QPD-II/QBD-II parameters invalid or beyond the range of double precision)");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -161,8 +170,8 @@ NumericVector pqpd2_cpp(const NumericVector& q,
   }
 
   scope.finish();
-  if (nan_domain_flag) Rf_warning("NaNs produced (QPD-II/QBD-II parameters invalid or beyond the range of double precision)");
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_domain_flag) warn("NaNs produced (QPD-II/QBD-II parameters invalid or beyond the range of double precision)");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -210,7 +219,7 @@ NumericVector qqpd2_cpp(const NumericVector& p,
   }
 
   scope.finish();
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -282,7 +291,7 @@ IntegerVector rqpd2_cpp(int n_draws,
       for (int k = 0; k < m; ++k) pout[idx[k]] = tbl.draw(pu1[idx[k]], pu2[idx[k]]);
     }
     scope.finish();
-    if (na_flag) Rf_warning("NAs produced");
+    if (na_flag) warn("NAs produced");
     return out;
   }
 
@@ -321,7 +330,7 @@ IntegerVector rqpd2_cpp(int n_draws,
   }
 
   scope.finish();
-  if (na_flag) Rf_warning("NAs produced");
+  if (na_flag) warn("NAs produced");
   return out;
 }
 
@@ -368,7 +377,7 @@ LogicalVector lkd_is_truncated_cpp(const NumericVector& phi, const NumericVector
       out[i] = lkd::is_truncated_orth(phi[i], beta[i]);
     }
   }
-  if (invalid) Rf_warning("NAs produced (invalid LKD parameters)");
+  if (invalid) warn("NAs produced (invalid LKD parameters)");
   return out;
 }
 
@@ -390,7 +399,7 @@ NumericVector lkd_support_end_cpp(const NumericVector& mu, const NumericVector& 
     out[i] = !exact ? R_NaN : (end.l > 0.0) ? std::nextafter(end.h, R_PosInf) : end.h;
     if (!exact) nan_flag = true;
   }
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -460,8 +469,8 @@ NumericVector dlkd_cpp(const NumericVector& x,
 
   scope.finish();
   warn_nonint(x, non_int_flag);
-  if (nan_domain_flag) Rf_warning("NaNs produced (invalid LKD parameters)");
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_domain_flag) warn("NaNs produced (invalid LKD parameters)");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -509,7 +518,7 @@ NumericVector plkd_cpp(const NumericVector& q,
   }
 
   scope.finish();
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -557,7 +566,7 @@ NumericVector qlkd_cpp(const NumericVector& p,
   }
 
   scope.finish();
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -615,7 +624,7 @@ IntegerVector rlkd_cpp(int n_draws,
   }
 
   scope.finish();
-  if (na_flag) Rf_warning("NAs produced");
+  if (na_flag) warn("NAs produced");
   return out;
 }
 
@@ -683,8 +692,8 @@ NumericVector dzilkd_cpp(const NumericVector& x,
   }
   scope.finish();
   warn_nonint(x, non_int_flag);
-  if (nan_flag) Rf_warning("NaNs produced (invalid ZILKD parameters)");
-  if (range_flag) Rf_warning("NaNs produced");
+  if (nan_flag) warn("NaNs produced (invalid ZILKD parameters)");
+  if (range_flag) warn("NaNs produced");
   return out;
 }
 
@@ -726,7 +735,7 @@ NumericVector pzilkd_cpp(const NumericVector& q,
   }
   }
   scope.finish();
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -768,7 +777,7 @@ NumericVector qzilkd_cpp(const NumericVector& p,
   }
   }
   scope.finish();
-  if (nan_flag) Rf_warning("NaNs produced");
+  if (nan_flag) warn("NaNs produced");
   return out;
 }
 
@@ -821,7 +830,7 @@ IntegerVector rzilkd_cpp(int n_draws,
   }
 
   scope.finish();
-  if (na_flag) Rf_warning("NAs produced");
+  if (na_flag) warn("NAs produced");
   return out;
 }
 
