@@ -82,8 +82,9 @@ like the other parameters.}
 \item{truncate}{Logical; if \code{TRUE}, the truncated and normalized
 distribution is used.}
 
-\item{t.cap}{Upper truncation point, a single positive integer or \code{NULL};
-it has an effect only when the argument \code{truncate} is \code{TRUE}.}
+\item{t.cap}{Upper truncation point, a single integer from 1 to
+\code{.Machine$integer.max}, or \code{NULL} for none; other values are an error. It
+has an effect only when the argument \code{truncate} is \code{TRUE}.}
 
 \item{n.threads}{Single integer, the number of OpenMP threads. Threads are
 used only for long inputs and when OpenMP is available.}

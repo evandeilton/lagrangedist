@@ -282,3 +282,14 @@ test_that("t.cap is NULL or a single positive integer", {
     }
   }
 })
+
+test_that("truncate and t.cap are checked also when the result has length zero", {
+  fs <- list(dlkd, plkd, qlkd, dzilkd, pzilkd, qzilkd)
+  for (f in c(fs, rlkd, rzilkd)) {
+    a <- if (identical(f, rlkd) || identical(f, rzilkd)) 0 else numeric(0)
+    expect_length(f(a, 3, 2, truncate = TRUE, t.cap = 4), 0L)
+    expect_error(f(a, 3, 2, truncate = NA), "'truncate' must be TRUE or FALSE")
+    expect_error(f(a, 3, 2, t.cap = -5), "'t.cap' must be NULL or a single integer")
+  }
+  for (f in list(rlkd, rzilkd)) expect_error(f(3, numeric(0), 2, t.cap = -5), "'t.cap' must be NULL")
+})
