@@ -51,3 +51,20 @@ test_that("the QPD-II gradient matches the numerical one at the ends of a long s
     expect_equal(d$grad * h, numDeriv::grad(g, c(0, 0, 0)), tolerance = 1e-6)
   }
 })
+
+test_that("the QPD-II derivatives in s and r keep their accuracy where P(0) or P(size) is next to 1", {
+  # Columns: y, size, prob, s, r and the derivatives s, r, ss, sr, rr from polygamma functions in 160 digits
+  x <- matrix(c(
+    0, 3000, 0x1p-20, 0x1.47ae147ae147bp-7, 0x1.47ae147ae147bp-6, 0.0030409015708705678, 0.00099530019376482258, -0.39444639766679267, -0.10029285476065892, -0.047712045213864485,
+    3000, 3000, 0x1.ffffep-1, 0x1.47ae147ae147bp-7, 0x1.47ae147ae147bp-6, 0.0030409015708705678, 0.00099530019376482258, -0.39444639766679267, -0.10029285476065892, -0.047712045213864485,
+    0, 100000, 0x1p-40, 0x1p-1, 0x1p-2, 2.4252120894754197e-12, 1.04961505075253e-12, -8.0838934410441549e-12, -3.2335864779774064e-12, -1.9296181066063086e-12,
+    0, 40, 0x1p-30, 0x1p-7, -0x1p-7, 1.1059145348968196e-6, 6.0044698992644402e-7, -7.7868178786350579e-5, -4.3932229853053987e-5, -3.0800935896192951e-5,
+    100000, 100000, 0x1.fffffff8p-1, 0x1p-10, 3, 3.0982993731792293e-7, 7.2648041795671149e-10, -0.0003094035870213399, -1.04804632772182e-7, -4.4985483846486841e-10
+  ), ncol = 10, byrow = TRUE)
+  for (i in seq_len(nrow(x))) {
+    d <- f(x[i, 1], x[i, 2], x[i, 3], x[i, 4], x[i, 5])
+    expect_true(d$valid)
+    ref <- x[i, 6:10]
+    expect_lt(max(abs(c(d$grad[2:3], d$hess[c(5, 8, 9)]) - ref) / abs(ref)), 1e-13)
+  }
+})

@@ -336,9 +336,42 @@ inline FactorSums factor_sums(double B, double r, int m, int order) noexcept {
   return s;
 }
 
+// The sums for the factors f - p1 minus those for f, divided by p1 > 0, with f = B + i |r|, B2 = B - p1 > 0 and the
+// indices of factor_sums: 1/(f - p1) - 1/f = p1 / {f (f - p1)}, so that every sum has terms of one sign. The blocks
+// are those of end_sum: the terms are integrals over 0 < u < p1 with the pole i = -(B - u)/|r| of order at most 3.
+inline FactorSums paired_sums(double B2, double B, double r, int m, int order) noexcept {
+  FactorSums s;
+  const double h = std::fabs(r), dN = static_cast<double>(m - 1), z = B2 / h; // z = Inf for r = 0
+  const auto add = [&](double i, double weight) {
+    const double j = (r >= 0.0) ? i + 1.0 : dN - i;
+    const double u = 1.0 / std::fma(i, h, B2), v = 1.0 / std::fma(i, h, B);
+    s.s10 += weight * (u * v);
+    s.s11 += weight * (j * u * v);
+    if (order < 2) return;
+    s.s20 += weight * (u * v) * (u + v);
+    s.s21 += weight * (j * u * v) * (u + v);
+    s.s22 += weight * (j * u * v) * (j * u + j * v);
+  };
+  for (int i = 0; i < m - 1;) {
+    const double len = std::min(dN - i, i + z - 0.5);
+    if (len < 32.0) {
+      add(static_cast<double>(i), 1.0);
+      ++i;
+      continue;
+    }
+    const int e = std::ilogb(len);
+    const lkd::BlockRule& rule = lkd::block_rule(e);
+    const double L = std::ldexp(1.0, e), mid = i + 0.5 * (L - 1.0);
+    for (int k = 0; k < 16; ++k) add(mid + rule.x[k] * L, rule.w[k] * L);
+    i += 1 << e;
+  }
+  return s;
+}
+
 // Log-PMF with its gradient and Hessian in (p, s, r). log P is the sum of log p (y >= 1), log(1 - p) (y < n), and
 // the logarithms of the factors p + y s + j r (j < y) and 1 - p + (n - y) s + j r (j < n - y) minus those of
-// 1 + n s + j r (j < n). Each sum of reciprocals has terms of one sign; only the three sums are subtracted.
+// 1 + n s + j r (j < n). Each sum of reciprocals has terms of one sign; only the three sums are subtracted. At y = 0
+// and y = n the two that are left are nearly equal for P near 1, and their terms are subtracted in pairs.
 // Requires n >= 1. `valid` means that the value and the derivatives were computed: a derivative above the largest
 // double is Inf with its sign, never NaN, because in the parameter space the factors 1 + n s + j r exceed 1/2 and
 // at most one of the other two sums can overflow.
@@ -365,20 +398,24 @@ inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
   if (order >= 1) {
     if (y >= 1) { dp += 1.0 / p; dpp -= 1.0 / p / p; }
     if (y < n) { dp -= 1.0 / q; dpp -= 1.0 / q / q; }
+    const bool ends = y == 0 || y == n; // the derivatives in s and r alone are then added in pairs below
     // Adds sign times the derivatives of sum_j log(c + k s + j r), dc = dc/dp
     const auto add = [&](DD c, int m, double k, double dc, double sign) {
       if (m < 2) return true;
       const double B = exact_factor(c, k, s, (r >= 0.0) ? 1.0 : k - 1.0, r);
       if (!(B > 0.0)) return false;
+      if (ends && dc == 0.0) return true;
       const FactorSums f = factor_sums(B, r, m, order);
-      ds += sign * k * f.s10;
-      dr += sign * f.s11;
-      if (order >= 2) {
-        dss -= sign * k * k * f.s20;
-        dsr -= sign * k * f.s21;
-        drr -= sign * f.s22;
+      if (!ends) {
+        ds += sign * k * f.s10;
+        dr += sign * f.s11;
+        if (order >= 2) {
+          dss -= sign * k * k * f.s20;
+          dsr -= sign * k * f.s21;
+          drr -= sign * f.s22;
+        }
+        if (dc == 0.0) return true;
       }
-      if (dc == 0.0) return true;
       dp += dc * f.s10;
       if (order >= 2) {
         dpp -= f.s20;
@@ -388,6 +425,18 @@ inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
       return true;
     };
     if (!add(pd, y, dy, 1.0, 1.0) || !add(qd, n - y, z, -1.0, 1.0) || !add(one, n, dn, 0.0, -1.0)) return out;
+    if (ends && n >= 2) {
+      const double j = (r >= 0.0) ? 1.0 : dn - 1.0, p1 = (y == 0) ? p : q;
+      const FactorSums f = paired_sums(exact_factor((y == 0) ? qd : pd, dn, s, j, r), exact_factor(one, dn, s, j, r),
+                                       r, n, order);
+      ds = p1 * dn * f.s10;
+      dr = p1 * f.s11;
+      if (order >= 2) {
+        dss = -p1 * dn * dn * f.s20;
+        dsr = -p1 * dn * f.s21;
+        drr = -p1 * f.s22;
+      }
+    }
   }
 
   out.valid = true;
