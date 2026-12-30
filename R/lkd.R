@@ -262,8 +262,11 @@
 #'   has an effect only when the argument `truncate` is `TRUE`.
 #' @param method Sampling algorithm: `"auto"` (default), `"inversion"` or
 #'   `"branching"`.
-#' @param n.threads Single integer, the number of OpenMP threads. Threads are
-#'   used only for long inputs and when OpenMP is available.
+#' @param n.threads Single integer, the number of OpenMP threads; values below 1
+#'   mean one thread, and `NA` or a fraction is an error. At most as many threads
+#'   are used as there are processors available, or as `OMP_THREAD_LIMIT` allows if
+#'   that is less. Threads are used only for long inputs and when OpenMP is
+#'   available.
 #'
 #' @return
 #' `dlkd`, `plkd` and `qlkd` return a numeric vector whose length is the
@@ -616,6 +619,16 @@ NULL
   as.integer(x)
 }
 
+# Number of threads for the compiled code, which limits it to the processors available. Whole values below 1
+# mean one thread, as detectCores() - 1 on one core; numbers given as text and logical flags are accepted.
+.as_threads <- function(x) {
+  x <- suppressWarnings(as.double(x))
+  if (length(x) != 1L || is.na(x) || x != floor(x)) {
+    stop("'n.threads' must be a single integer", call. = FALSE)
+  }
+  as.integer(max(1, min(x, .Machine$integer.max)))
+}
+
 # Result of the samplers for a zero-length parameter, as in base R
 .na_draws <- function(n) {
   warning("NAs produced", call. = FALSE)
@@ -641,7 +654,7 @@ dlkd <- function(x, mu, phi = 1, beta = 0, b = NULL, log = FALSE,
   if (rc$m == 0L) return(numeric(0))
   dlkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
            log_p = .as_flag(log, "log"), truncate = truncate,
-           t_cap = tc, n_threads = as.integer(n.threads))
+           t_cap = tc, n_threads = .as_threads(n.threads))
 }
 
 #' @rdname lkd
@@ -656,7 +669,7 @@ plkd <- function(q, mu, phi = 1, beta = 0, b = NULL,
   plkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
            lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
            truncate = truncate, t_cap = tc,
-           n_threads = as.integer(n.threads))
+           n_threads = .as_threads(n.threads))
 }
 
 #' @rdname lkd
@@ -671,7 +684,7 @@ qlkd <- function(p, mu, phi = 1, beta = 0, b = NULL,
   qlkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
            lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
            truncate = truncate, t_cap = tc,
-           n_threads = as.integer(n.threads))
+           n_threads = .as_threads(n.threads))
 }
 
 #' @rdname lkd
@@ -691,7 +704,7 @@ rlkd <- function(n, mu, phi = 1, beta = 0, b = NULL,
   if (rc$m == 0L) return(.na_draws(n))
   rlkd_cpp(n, rc$mu, rc$phi, rc$beta,
            method_code = mcode, truncate = truncate,
-           t_cap = tc, n_threads = as.integer(n.threads))
+           t_cap = tc, n_threads = .as_threads(n.threads))
 }
 
 #' @rdname lkd_support
@@ -726,7 +739,7 @@ dzilkd <- function(x, mu, phi = 1, beta = 0, pi = 0, b = NULL, log = FALSE,
   if (rc$m == 0L) return(numeric(0))
   dzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
              log_p = .as_flag(log, "log"), truncate = truncate,
-             t_cap = tc, n_threads = as.integer(n.threads))
+             t_cap = tc, n_threads = .as_threads(n.threads))
 }
 
 #' @rdname zilkd
@@ -741,7 +754,7 @@ pzilkd <- function(q, mu, phi = 1, beta = 0, pi = 0, b = NULL,
   pzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
              lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
              truncate = truncate, t_cap = tc,
-             n_threads = as.integer(n.threads))
+             n_threads = .as_threads(n.threads))
 }
 
 #' @rdname zilkd
@@ -756,7 +769,7 @@ qzilkd <- function(p, mu, phi = 1, beta = 0, pi = 0, b = NULL,
   qzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
              lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
              truncate = truncate, t_cap = tc,
-             n_threads = as.integer(n.threads))
+             n_threads = .as_threads(n.threads))
 }
 
 #' @rdname zilkd
@@ -773,5 +786,5 @@ rzilkd <- function(n, mu, phi = 1, beta = 0, pi = 0, b = NULL,
   if (rc$m == 0L) return(.na_draws(n))
   rzilkd_cpp(n, rc$mu, rc$phi, rc$beta, rc$pi,
              truncate = truncate, t_cap = tc,
-             n_threads = as.integer(n.threads))
+             n_threads = .as_threads(n.threads))
 }
