@@ -332,14 +332,16 @@ inline bool finite_derivs(const T& d, int order) noexcept {
 }
 
 // Log-PMF and derivatives in (mu, phi, beta), invalid if a derivative is out of the range of doubles. For y >= 1 the
-// derivatives leave out log(mu / sqrt(phi)) if log_a = FALSE. For the last count y >= 2 of a finite support `last` can
-// receive the factor of P(y) that vanishes at the support end, whose logarithm is then left out: all of f_1, ..., f_{y-1}
-// for y <= 3, the smallest one for y >= 4 and A < beta, and none (f = 0) for y >= 4 and A >= beta.
+// derivatives leave out log(mu / sqrt(phi)) if `full` = FALSE, and those in mu, (mu, phi) and (mu, beta) then leave out
+// a psi(beta) for every y: it is common to all counts and hides their differences where w is large.
+// For the last count y >= 2 of a finite support `last` can receive the factor of P(y) that vanishes at the support end,
+// whose logarithm is then left out: all of f_1, ..., f_{y-1} for y <= 3, the smallest one for y >= 4 and A < beta, and
+// none (f = 0) for y >= 4 and A >= beta.
 // The odd derivatives in beta have an explicit factor beta, except for A < beta, where P(y) without the factor is
 // itself O(beta^(y - 2)), y >= 4.
 // `y` is a count of any size or a real number from 10 on, where log P is continued through the gamma function as in
 // Kernel::logpmf; other values are invalid, because the recurrence of stirling_diff takes unit steps.
-inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, bool log_a = true,
+inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, bool full = true,
                                   VanishingFactor* last = nullptr) noexcept {
   const double mu = kernel.mu, phi = kernel.phi;
   ObsDerivs out{};
@@ -347,7 +349,7 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
   out.ll = -std::numeric_limits<double>::infinity();
   if (y < 0.0 || (y < 10.0 && y != std::floor(y))) return out;
 
-  const double ind1 = (y >= 1.0 && log_a) ? 1.0 : 0.0;
+  const double ind1 = (y >= 1.0 && full) ? 1.0 : 0.0;
   Kernel::Point pt{0.0, 0.0, 0.0, 0.0};
   out.ll = kernel.logpmf(y, &pt);
   if (std::isnan(out.ll)) return out;
@@ -363,6 +365,9 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
   // C1 = d log P / dA, S2 / den^2 = sum of 1 / f_j^2, D = om dC1/dbeta - C1 / 2, g = om d log P / dbeta,
   // h = om^2 d^2 log P / dbeta^2, or h - 2 g if `fold`
   double C1, S2 = 0.0, den = 1.0, D, g, h;
+  // Without a psi(beta): S = sum of 1 / f_j = dC1, P = S + rw sum of 1 / f_j^2 = sum of (om y + be j) / f_j^2 and
+  // R = om dS/dbeta - S / 2 = -sum of {(1 - be / 2) j - om y / 2} / f_j^2, as S = Sc / sc, P = Pc / sc^2 and R = Rc / sc^2
+  double Sc = 0.0, Pc = 0.0, Rc = 0.0, sc = 1.0;
   double E = 1.0;
   if (y >= 2) {
     // A + beta with full relative accuracy and the sign of the support test
@@ -370,6 +375,13 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
     if (!(E > 0.0)) return out;
   }
   const bool split = last && y >= 2 && (y <= 3 || pt.A < be);
+  // Pc and Rc from Sc and S2 where A is not large against the other parts of the factors, T = be sum of j / f_j^2
+  const auto sums_from_s = [&]() noexcept {
+    const double T = (Sc - pt.A / den * S2) * den, U = om * y * S2;
+    Pc = U + T;
+    Rc = 0.5 * U - 0.5 * tb * T / be;
+    sc = den;
+  };
   // Next to the end of the range of doubles the factor beta of the odd derivatives is scaled, up to the last product
   const double up = (be < 0x1p-800 && E > 0x1p-600) ? 0x1p200 : 1.0, bs = be * up;
   if (y <= 2 || (y == 3 && split)) {
@@ -389,6 +401,10 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
       D -= 0.5 * us / E;
       g += 0.5 * us;
       h += 0.25 * (2.0 - A1 * A1 + rw / E);
+      Sc = 1.0;
+      Pc = tb;
+      Rc = -0.5 * bs;
+      sc = E;
     }
     if (fold) h -= 2.0 * (g / up);
   } else if (pt.A >= be) {
@@ -416,16 +432,36 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
     } else {
       h += om / M * ((om * (v * v + v) + 0.5 * x * k1) * s.d1 - om * v * v * s.d2);
     }
+    if (!full) {
+      const double m = A + 0.5 * be * y, V = 0.5 * be * y / m;
+      if (V <= 0.5) {
+        // Around the central factor m, with A = m (1 - V) and M = m (1 + V): T0 = m^2 sum of 1 / f_j^2 and
+        // T1 = m^2 / be sum of (j - y / 2) / f_j^2, finite at be = 0
+        const double rM = 1.0 / (1.0 + V), rA = 1.0 / (1.0 - V), rr = rM * rA;
+        const double at = (V <= 0.25) ? atanh_ratio(V) : (std::atanh(V) / V - 1.0) / (V * V);
+        const double T0 = S2 * rM * rM;
+        const double T1 = 0.25 * y * (y / m) * (2.0 * rr * rr - y * (rr - at)) + rM * rM * (s.d1 - rM * s.d2);
+        Sc = y * (1.0 + V * V * at) - 0.5 * (rM + rA) + be * rM * (iN * s.d1);
+        Pc = 0.5 * tb * y * T0 + be * be * T1;
+        Rc = -bs * (0.5 * tb * T1 + 0.25 * y * T0);
+        sc = m;
+      } else {
+        Sc = -std::log(q) / iN - 0.5 * (1.0 + 1.0 / q) + be * (iN * s.d1);
+        sums_from_s();
+      }
+    }
   } else {
     // A < beta: Gamma(A / beta + 2) is kept, so that the pole enters only through beta / E
     const double z = pt.A / be, N = y + z, x = rw / (om * N), v = 1.0 - 0.5 * x, k1 = om * v + 0.5 * be;
     const double iE = split ? 0.0 : be / E, m = y - (split ? 2.0 : 1.0), T = om * (N / be) * v;
     const double lom = fold ? -std::log1p(-kernel.bi) : std::log1p(-kernel.bi);
-    const double s1 = iE + (detail::digamma_cpp(N) - detail::digamma_cpp(z + 2.0)) + lom;
+    Sc = iE + (detail::digamma_cpp(N) - detail::digamma_cpp(z + 2.0));
+    const double s1 = Sc + lom;
     const double s2 = iE * iE + (detail::trigamma_cpp(z + 2.0) - detail::trigamma_cpp(N));
     C1 = s1 / be;
     S2 = s2;
     den = be;
+    if (!full) sums_from_s();
     D = (T * s2 - (s1 * (om + 0.5 * be) / be + 1.0)) / be;
     g = om * m / be - T * s1 - (z + 0.5);
     h = om * (N / be) * ((om * (v * v + v) + 0.5 * x * k1) * C1) - T * T * s2 + 2.0 * T
@@ -435,7 +471,7 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
 
   // dA/dphi = w (y - mu) / (2 phi)
   const double Ap = 0.5 * rw, ws = w / den, As = Ap / den;
-  out.g_mu = ind1 / mu + w * C1;
+  out.g_mu = full ? ind1 / mu + w * C1 : w / sc * Sc;
   out.g_phi = (Ap * C1 - 0.5 * ind1) / phi;
   out.g_beta = (fold ? -om * g : g / om) / up;
   if (split) {
@@ -453,8 +489,9 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
   }
   if (order >= 2) {
     out.h_mumu = -(ind1 / mu) / mu - ws * S2 * ws; // mu * mu and 1 / den^2 can underflow
-    out.h_muphi = -0.5 * w / phi * (C1 + rw / den * (S2 / den));
-    out.h_mubeta = (fold ? -om * (w * D) : w * D / om) / up;
+    out.h_muphi = full ? -0.5 * w / phi * (C1 + rw / den * (S2 / den)) : -0.5 * (w / sc) / phi * (Pc / sc);
+    const double wD = full ? w * D : w / sc * (Rc / sc);
+    out.h_mubeta = (fold ? -om * wD : wD / om) / up;
     out.h_phiphi = (0.5 * ind1 - 1.5 * Ap * C1 - As * S2 * As) / phi / phi;
     double apD = Ap * D;
     apD = (std::fabs(apD) < 1e-290) ? Ap / phi * D : apD / phi; // Ap * D can underflow where phi is small
@@ -466,9 +503,9 @@ inline ObsDerivs derivs_orth_real(double y, const Kernel& kernel, int order, boo
   return out;
 }
 
-inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool log_a = true,
+inline ObsDerivs derivs_orth(int y, const Kernel& kernel, int order, bool full = true,
                              VanishingFactor* last = nullptr) noexcept {
-  return derivs_orth_real(static_cast<double>(y), kernel, order, log_a, last);
+  return derivs_orth_real(static_cast<double>(y), kernel, order, full, last);
 }
 
 inline ObsDerivs derivs_orth(int y, double mu, double phi, double beta, int order) noexcept {
@@ -508,7 +545,9 @@ inline FactorTerms last_factor_terms(const VanishingFactor& E, double kappa) noe
 inline FactorTerms first_factor_terms(double phi, double pm, double q1, double q2, double p, double Q,
                                       bool observed) noexcept {
   const double lp = -0.5 / phi, s = observed ? -Q : p;
-  return {{pm, p * lp, 0.0}, {observed ? -q1 : pm, s * lp, 0.0},
+  // Finite, since Q g enters the join and Q can be 0
+  const double g0 = std::min(pm, std::numeric_limits<double>::max());
+  return {{g0, p * lp, 0.0}, {observed ? -q1 : pm, s * lp, 0.0},
           {observed ? (1.0 + p) * q2 : -pm * pm, p * q1 * lp, 0.0, (2.0 * s + p * Q) * lp * lp, 0.0, 0.0}};
 }
 
@@ -537,8 +576,7 @@ inline ScoreMoments single_count(const ObsDerivs& d, const ObsDerivs& y) noexcep
 
 // Truncated and normalized LKD: score U(y) - E[U] and Hessian H(y) - E[H] - Cov(U) on the support of the value, which
 // leaves out a tied count. `valid` refers to the derivatives asked for; ll_trunc is the value whenever it is in range.
-// t_used is -1 without truncation and kMaxCount for an end beyond the int range. The derivatives in mu lose accuracy
-// for phi / phi_min below about 1e-4.
+// t_used is -1 without truncation and kMaxCount for an end beyond the int range.
 inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
                                  int order, int t_cap = -1) noexcept {
   TruncEval out{};
@@ -563,7 +601,7 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   const double dy = static_cast<double>(y);
   if (dy > law.xm) return out;
 
-  // For a sum over the support log(mu / sqrt(phi)) is left out of the derivatives at y, as for the other counts
+  // For a sum over the support the terms common to the counts are left out of the derivatives at y as well
   const bool pass = !blocks && law.xm < kInf;
   const ObsDerivs d_y = (order >= 1) ? derivs_orth(y, law.k, order, !pass) : ObsDerivs{};
   // Derivatives out of the range of doubles: the value alone is returned, with valid = FALSE
@@ -600,7 +638,9 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   const int x0 = first_count(out.t_used, mu, b, beta);
   for (int x = x0; x <= out.t_used; ++x) {
     // The vanishing factor E of the last count is left out here and joined below unless it is the observed one
-    const bool end = order >= 1 && x != y && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm;
+    // Up to x = 3 it can be large against 1, and then its terms would cancel in the join
+    const bool end = order >= 1 && x != y && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm
+      && (x > 3 || law.k.near(DD{static_cast<double>(x), 0.0}, 1) <= 1.0);
     VanishingFactor E{};
     const ObsDerivs d = (order >= 1 && x == y) ? d_y : derivs_orth(x, law.k, order, false, end ? &E : nullptr);
     const bool split = E.f > 0.0;
@@ -685,7 +725,9 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   // Counts y >= 1 have the common factor mu / sqrt(phi), which vanishes with mu; P(0) is absent when x0 > 0
   const double z = 1.0 + rest, lq = (x0 == 0) ? law.k.lp0 - lp_max : -kInf, Q = std::exp(lq) / z;
   const double la = law.k.la + std::log(law.k.K), lmu = std::log(mu); // log(a); the kernel holds a / K
-  const double p = std::exp(lp1 - lp_max) * m1 / z, pm = w * std::exp(lp1 - la - lp_max) * m1 / z;
+  const double p = std::exp(lp1 - lp_max) * m1 / z;
+  // p / mu; where P(0) is the largest term mu can be so small that p underflows
+  const double pm = (lp1 == lp_max) ? p / mu : w * std::exp(lp1 - la - lp_max) * m1 / z;
   // Q / mu^2 can be in range where Q underflows
   const double q1 = std::exp(lq - lmu) / z, q2 = std::exp(lq - 2.0 * lmu) / z;
   join_factor(s0, s1, first_factor_terms(phi, pm, q1, q2, p, Q, y >= 1), p, Q);

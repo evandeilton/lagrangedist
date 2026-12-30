@@ -86,6 +86,44 @@ test_that("derivatives are accurate for means close to zero", {
   ), ncol = 13, byrow = TRUE))
 })
 
+test_that("derivatives in mu keep their digits when phi is far below its minimum", {
+  # Ratios phi / phi_min from 1e-7 to 1e-20
+  expect_derivatives(matrix(c(
+    0, 0x1.e000000000000p+2, 0x1.0873d88ccc7e6p-66, 0x1.3333333333333p-2,
+      -0x1.844444396cb0fp+3, 0x1.a870c0b7da12bp+100, 0x1.293f75f40959cp+31,
+      0x1.8048d14433445p+4, 0x1.4fdb9217795b6p+39, 0x1.5ddcc9ecf07a8p-29,
+      -0x1.3427defd75b31p+167, -0x1.1fbf457367277p+96, 0x1.8f6453246a766p+33,
+    3, 0x1.e000000000000p+2, 0x1.b7cdfd9d7bdbbp-34, 0x0.0p+0,
+      -0x1.71b95fef9e358p+3, 0x1.c6c07c596e1d8p+50, 0,
+      0x1.7e4ff15e2b9b9p+4, 0x1.ffa5c7819432ap+22, 0,
+      -0x1.8d0ca198153fap+84, 0, 0x1.046bffe4eaa34p+15,
+    1, 0x1.2000000000000p+1, 0x1.19799812dea11p-40, 0x1.3333333333333p-1,
+      -0x1.fffed6e6267abp+1, 0x1.aced242c4bd61p+58, 0x1.632b61ae26d71p+17,
+      0x1.fffdadccf95bep+3, 0x1.0e35994d15698p+24, 0x1.3e51d4ea27b1cp-16,
+      -0x1.24945ead47385p+99, -0x1.43062a3723b0bp+56, 0x1.b8ea81caccd4cp+19,
+    2, 0x1.e000000000000p+1, 0x1.6849b86a12b9bp-47, -0x1.8000000000000p+1,
+      -0x1.0c30b88c2f691p+1, 0x1.90ce67da747bep+68, -0x1.f95b1c7b9f22cp+17,
+      0x1.9d50936d99c05p+1, 0x1.dd7c42ec5a64fp+25, -0x1.933356b45bf24p-24,
+      -0x1.ab2f59b08cc6bp+115, 0x1.6713af1cc1784p+63, -0x1.b6e47c0e586adp+14,
+    20, 0x1.4c00000000000p+5, 0x1.0c6f7a0b5ed8dp-20, 0x1.ccccccccccccdp-1,
+      -0x1.1575fd5c5efd0p+6, 0x1.fad2644025b9cp+32, 0x1.d628a96a3b6e2p+14,
+      0x1.eef3cd8d7671dp+6, 0x1.fe0b50f65719bp+21, 0x1.09e9f956cbd23p+5,
+      -0x1.6a6c0317bcd63p+53, -0x1.bfe4917c251b4p+33, 0x1.5e2e75bc2633cp+18,
+    0, 0x1.8000000000000p-2, 0x1.2725dd1d243acp-60, 0x1.0000000000000p-1,
+      -0x1.5555555555555p+1, 0x1.956cde3ee880ap+88, 0x1.ac922a78c25c0p+26,
+      0x1.c71c71c71c71cp+2, 0, 0,
+      -0x1.07bcdea963ae2p+149, -0x1.73b9de92e2db5p+85, 0x1.fa46ab9ebccf5p+28
+  ), ncol = 13, byrow = TRUE), tolerance = 1e-12)
+  d <- deriv(0, 3.5, 1e-24, 0.3)
+  expect_true(d$valid)
+  expect_lt(abs(d$grad[1] / -0x1.124924924270dp+2 - 1), 1e-13)
+  expect_lt(abs(d$hess[1, 2] / 0x1.62d08011d2b58p+43 - 1), 1e-12)
+  # All the mass is at 1, for a mean whose reciprocal overflows
+  d <- deriv(1, 1e-310, 1e-10, 0)
+  expect_true(d$valid)
+  expect_identical(c(d$grad, d$hess), numeric(12))
+})
+
 test_that("derivatives with a truncation point are those of the law restricted to it", {
   expect_derivatives(matrix(c(
     0, 1e-08, 3.0, 0.6, 2, -0x1.d317e8685c096p-2, 0x1.2aac0cdbca267p-30, 0x1.92e6524d3616ep-30,

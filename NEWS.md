@@ -15,6 +15,10 @@
 * In the C++ interface, `qpd2_canonical_fisher_scalar()` is accurate for very small `p`
   and `NaN` when a gradient is infinite. Infinite derivatives of `qpd2_deriv_scalar()`
   are documented.
+* In the C++ interface, the derivatives of `eval_trunc_orth()` keep their accuracy when
+  `phi` is far below its minimum. The argument `log_a` of `derivs_orth()` and
+  `derivs_orth_real()` is now called `full`; with `false` the derivatives in `mu` also
+  leave out `a psi(beta)`.
 
 # lagrangedist 0.1.1
 
