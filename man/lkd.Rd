@@ -231,8 +231,12 @@ With \code{truncate = FALSE} (the default) and
 product formula where all its factors are positive and 0 elsewhere. These
 values are in general \strong{not} a normalized probability mass function, and
 the results of \code{plkd}, \code{qlkd} and \code{rlkd} do not then describe a probability
-distribution. Each function gives one warning per call in this case. Use
-\code{truncate = TRUE} in this region.
+distribution. For finite \eqn{q \ge 0}{q >= 0}, each tail given by \code{plkd} is then
+the sum of the values of \code{dlkd} on that side of \code{q}, or 1 if the sum is larger. Both
+tails are monotone in \code{q}, but in general they do not add to one, and \code{qlkd} can give
+different quantiles for \code{lower.tail = TRUE} with probability \code{p} and
+\code{lower.tail = FALSE} with \code{1 - p}. Each function gives one warning per call in this
+case. Use \code{truncate = TRUE} in this region.
 }
 
 \section{Numerical evaluation}{
@@ -333,9 +337,7 @@ the support, or when 5e6 evaluations do not bring the bound of a sum below its
 limit. Long computations can be interrupted. \code{rlkd} returns integers, and \code{NA}
 with a warning for a draw of \code{.Machine$integer.max} or more.
 
-With \code{truncate = FALSE} and \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)},
-where a warning is given, the upper tail values of \code{plkd} need not be monotone in
-\code{q}. For \eqn{|\beta|}{|beta|} above 1e100 with a finite support, \code{qlkd} and \code{rlkd}
+For \eqn{|\beta|}{|beta|} above 1e100 with a finite support, \code{qlkd} and \code{rlkd}
 can take about a second per value.
 }
 

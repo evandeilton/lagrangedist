@@ -101,8 +101,12 @@
 #' product formula where all its factors are positive and 0 elsewhere. These
 #' values are in general **not** a normalized probability mass function, and
 #' the results of `plkd`, `qlkd` and `rlkd` do not then describe a probability
-#' distribution. Each function gives one warning per call in this case. Use
-#' `truncate = TRUE` in this region.
+#' distribution. For finite \eqn{q \ge 0}{q >= 0}, each tail given by `plkd` is then
+#' the sum of the values of `dlkd` on that side of `q`, or 1 if the sum is larger. Both
+#' tails are monotone in `q`, but in general they do not add to one, and `qlkd` can give
+#' different quantiles for `lower.tail = TRUE` with probability `p` and
+#' `lower.tail = FALSE` with `1 - p`. Each function gives one warning per call in this
+#' case. Use `truncate = TRUE` in this region.
 #'
 #' @section Numerical evaluation:
 #' *Mass function.* With \eqn{w = \sqrt{(1 - \beta)/\phi}}{w = sqrt((1 - beta)/phi)},
@@ -201,9 +205,7 @@
 #' limit. Long computations can be interrupted. `rlkd` returns integers, and `NA`
 #' with a warning for a draw of `.Machine$integer.max` or more.
 #'
-#' With `truncate = FALSE` and \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)},
-#' where a warning is given, the upper tail values of `plkd` need not be monotone in
-#' `q`. For \eqn{|\beta|}{|beta|} above 1e100 with a finite support, `qlkd` and `rlkd`
+#' For \eqn{|\beta|}{|beta|} above 1e100 with a finite support, `qlkd` and `rlkd`
 #' can take about a second per value.
 #'
 #' @section Random generation:

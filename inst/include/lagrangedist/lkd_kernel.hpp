@@ -1070,10 +1070,10 @@ struct Law {
       ls = -kInf;
       is_lower = false;
     } else if (!proper) {
-      // Sums of the product formula; the upper one is the complement below the mean
-      is_lower = lower_tail || q < k.mu;
-      ls = is_lower ? log_lower(q) : log_upper(q);
-      if (is_lower == lower_tail) return log_p ? ls : std::exp(ls);
+      // Each tail of the product formula is the sum of its own terms, at most 1: both are monotone in q, but
+      // they need not add to 1
+      is_lower = lower_tail;
+      ls = lower_tail ? log_lower(q) : log_upper(q);
     } else {
       const Side s = small_side(q);
       ls = s.ls;

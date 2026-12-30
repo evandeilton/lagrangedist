@@ -19,6 +19,9 @@
   `phi` is far below its minimum. The argument `log_a` of `derivs_orth()` and
   `derivs_orth_real()` is now called `full`; with `false` the derivatives in `mu` also
   leave out `a psi(beta)`.
+* With `truncate = FALSE` and `phi` below its minimum, each tail of `plkd()` and
+  `pzilkd()` is the sum of the probabilities on its side, at most 1, so that the upper
+  tail is monotone in `q`. Upper quantiles of `qlkd()` and `qzilkd()` follow it.
 
 # lagrangedist 0.1.1
 
