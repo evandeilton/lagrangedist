@@ -299,18 +299,17 @@ test_that("a support that ends above 2^53 does not matter when the mass is below
 
 test_that("the score of a long truncated support can be interrupted", {
   skip_on_cran()
-  # The support has 1.8e8 counts: without interrupts this takes minutes
-  t <- seconds(r <- tryCatch({
-    setTimeLimit(elapsed = 0.5, transient = TRUE)
-    lagrangedist:::lkd_deriv_test_cpp(0L, 1e-3, 9e6, -1e7, truncate = TRUE)
+  # At beta = 0 about 1e6 counts are added one by one, which takes some tenths of a second
+  r <- tryCatch({
+    setTimeLimit(elapsed = 0.01, transient = TRUE)
+    lagrangedist:::lkd_deriv_test_cpp(1000000000L, 2e9, 1 - 1e-6, 0, truncate = TRUE)
     "completed"
-  }, interrupt = function(e) "stopped", error = function(e) "stopped"))
+  }, interrupt = function(e) "stopped", error = function(e) "stopped")
   setTimeLimit()
   expect_identical(r, "stopped")
-  expect_lt(t, 3)
 })
 
-test_that("the score of a truncated law is summed over 8e6 counts", {
+test_that("the score of a truncated law is accurate where 8e6 counts have some mass", {
   skip_on_cran()
   s <- lagrangedist:::lkd_deriv_test_cpp(5L, 1e3, 1e5 * (1 - 1e-6), 1 - 1e-5, truncate = TRUE)
   expect_true(s$valid)

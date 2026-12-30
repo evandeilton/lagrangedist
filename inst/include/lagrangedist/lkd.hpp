@@ -78,6 +78,13 @@ constexpr double kLogNegl = 39.0;
 // Work bound on one sum of score terms (tens of seconds), which can be interrupted
 constexpr int kMaxTerms = 200000000;
 
+// Score terms added one by one before the rest of a support is added in blocks: about 0.015 s, the time that the blocks
+// of a very long support need as well
+constexpr int kSingleTerms = 65536;
+
+// Limit of the blocks tried in one evaluation, about half a second
+constexpr int kMaxBlocks = 131072;
+
 // Range-checked conversion of a non-negative double to int; kMaxCount means "kMaxCount or more"
 inline int to_count(double v) noexcept {
   return (v < static_cast<double>(kMaxCount)) ? static_cast<int>(v) : kMaxCount;
@@ -130,12 +137,12 @@ inline void fold_shape(double& a, double& b, double& beta) noexcept {
 
 // TRUE when sum_{k > x} (k + 1)^m p(k) < exp(log_ref - kLogNegl), by a geometric bound of p(k+1)/p(k), k >= x >= 2.
 // m = 4 covers the square of a score term of order k^2; m = 0 is enough for a probability.
-inline bool tail_negligible(int x, double lp, double lp_prev, double log_ref,
+inline bool tail_negligible(double x, double lp, double lp_prev, double log_ref,
                             double a, double b, double beta, int m = 4) noexcept {
   if (x < 2 || lp - log_ref > -kLogNegl) return false;
   if (lp == -std::numeric_limits<double>::infinity()) return lp_prev == lp; // no mass left to add
   fold_shape(a, b, beta);
-  const double dx = static_cast<double>(x);
+  const double dx = x;
   double rho;
   if (b >= 0.0) {
     // p(k+1)/p(k) <= (b + beta + (a - beta)^+ / (k+1)) * exp(b psi(beta)) * (1 + beta/b)^(b/beta)
@@ -574,6 +581,219 @@ inline ScoreMoments single_count(const ObsDerivs& d, const ObsDerivs& y) noexcep
            d.h_phiphi - y.h_phiphi, d.h_phibeta - y.h_phibeta, d.h_betabeta - y.h_betabeta}};
 }
 
+// Sums over blocks of counts, all relative to exp(ref): mass, moments of the score relative to those of y, mean and
+// variance of the counts, and the sums of the absolute values of the terms
+struct ScoreTotals {
+  struct Sizes { double u[3], h[6], x2; };
+  double mass = 0.0, ref = -kInf, mean = 0.0, var = 0.0;
+  ScoreMoments s{};
+  Sizes size{};
+};
+
+// Sums of P and of its score terms over the counts from x on of a long support, in blocks of 2^m counts with the
+// 16-point rule. With U and H the score and Hessian of a count without its common terms, the terms are P, P k^2, P dU
+// and P (dU dU' + dH), dU = U - U(y) and dH = H - H(y). A block is accepted, and the rest of the support left out, only
+// where a bound on the error of every sum is below 1e-20 times the sum of the absolute values of its terms.
+//
+// Error of a block: on the ellipse with foci at its ends and sum of semi-axes 30 half-lengths, which is inside the one
+// that LawSum::error_bound_log uses for a block 8 times as long with the same center, a summand F has
+// |error| <= 4 2^m 30^-31 / 29 sup |F|. |P| is bounded there by LawSum, and the score terms by bounds().
+class ScoreSum : public ScoreTotals {
+public:
+  static constexpr double kLogBlock = -46.051701859880914; // log(1e-20)
+
+  ScoreSum(const Kernel& kernel, const ObsDerivs& y, int order, double last) noexcept
+    : k_(kernel), sum_(kernel, 0.0, 0), y_(y), order_(order), last_(last) {}
+
+  // Adds blocks from the count x on and returns the next count, or -1 when the rest is negligible. The other sums at x
+  // are mass0 exp(ref0), with mean difference d0 of the score. Stops before a count that needs to be added singly, at
+  // an interrupt and at the work limit.
+  double run(double x, double ref0, double mass0, const double (&d0)[3]) noexcept {
+    for (int i = 0; i < 3; ++i) shift_[i] = std::max(shift_[i], std::fabs(d0[i]));
+    const double lmass0 = ref0 + std::log(mass0);
+    while (x < last_ && k_.be > 0.0) { // no bounds at be = 0
+      int m = std::min(std::ilogb(x / 16.0), std::ilogb(last_ - x)); // the last count is added apart
+      if (m_ > 0) m = std::min(m, m_ + 1);
+      for (;; --m) {
+        if (m < 5 || exhausted() || detail::interrupted(16u)) return x;
+        ++tried_;
+        if (block(x, m, lmass0)) break;
+      }
+      m_ = m;
+      x += std::ldexp(1.0, m);
+      if (rest_negligible(x - 1.0, lmass0)) return -1.0;
+    }
+    return x;
+  }
+
+  bool exhausted() const noexcept { return tried_ >= kMaxBlocks; }
+
+private:
+  const Kernel& k_;
+  LawSum sum_;
+  const ObsDerivs& y_;
+  int order_, m_ = 0, tried_ = 0;
+  double last_, shift_[3] = {0.0, 0.0, 0.0};
+
+  // Bounds of |U|, |H| and |x|^2 for complex x with xl <= Re x <= xr and |Im x| <= eta; infinite where there is none.
+  // With z = A / be and N = z + x, S = sum of 1 / f_j continues to sum_{k >= 0} (x - 1) / {(z + 1 + k) (N + k)} / be,
+  // and |z + 1 + k| >= Re(z + 1) + k, so |S(x)| <= q S(Re x), q = |x - 1| / (Re x - 1), for Re(z + 1) > 0. The same
+  // holds for T = sum of 1 / f_j^2. Both increase with the number of factors and decrease with A. The other terms are
+  // bounded by the triangle inequality.
+  Sizes bounds(double xl, double xr, double eta) const noexcept {
+    Sizes B;
+    B.x2 = kInf;
+    std::fill(B.u, B.u + 3, kInf);
+    std::fill(B.h, B.h + 6, kInf);
+    const double be = k_.be, om = k_.om, w = k_.w, phi = k_.phi;
+    const double Al = k_.point(xl).A, Ar = k_.point(xr).A, E = (k_.b < 0.0) ? k_.near(DD{xr, 0.0}, 1) : Al + be;
+    if (!(xl > 2.0 && be > 0.0 && E > 0.0)) return B;
+    const double z = E / be - 1.0, q = std::hypot(1.0, eta / (xl - 1.0));
+    const double S = q * (1.0 / E + (detail::digamma_cpp(z + xr) - detail::digamma_cpp(z + 2.0)) / be);
+    const double T = q * (1.0 / E / E + (detail::trigamma_cpp(z + 2.0) - detail::trigamma_cpp(z + xr)) / be / be);
+    const double X = xr + eta;
+    B.x2 = X * X;
+    const double r = std::max(std::fabs(xl - k_.mu), std::fabs(xr - k_.mu)) + eta;
+    const double A = std::max(std::fabs(Al), std::fabs(Ar)) + std::fabs(k_.b) * eta;
+    // psi(be), its derivatives and C >= |psi + S|
+    const double p0 = std::fabs(k_.psif), p1 = (1.0 / om + p0) / be, p2 = (1.0 / om / om + 2.0 * p1) / be, C = p0 + S;
+    const double a1[3] = {w, 0.5 * w * r / phi, X + 0.5 * w * r / om}; // dA
+    const double a2[6] = {0.0, 0.5 * w / phi, 0.5 * w / om, 0.75 * w * r / phi / phi, 0.25 * w * r / phi / om,
+                          0.25 * w * r / om / om};
+    // Sums of j / f_j, j / f_j^2 and j^2 / f_j^2
+    const double G = (X + A * S) / be, G1 = (S + A * T) / be, G2 = (X + 2.0 * A * S + A * A * T) / be / be;
+    for (int i = 0, k = 0; i < 3; ++i) {
+      B.u[i] = a1[i] * C + ((i == 2) ? A * p1 + G + 0.5 / om : 0.0);
+      for (int j = i; j < 3; ++j, ++k) {
+        B.h[k] = a2[k] * C + a1[i] * a1[j] * T + ((j == 2) ? a1[i] * (p1 + G1) : 0.0)
+          + ((i == 2) ? a1[j] * (p1 + G1) + A * p2 + G2 + 0.5 / om / om : 0.0);
+      }
+    }
+    if (k_.bi < 0.0) { // d be / d beta = -om^2 and d^2 be / d beta^2 = -2 om^3
+      const double o2 = om * om;
+      B.h[5] = o2 * (o2 * B.h[5] + 2.0 * om * B.u[2]);
+      B.h[2] *= o2; B.h[4] *= o2; B.u[2] *= o2;
+    }
+    return B;
+  }
+
+  // TRUE if exp(le) times the bounds B, both for the summands with P left out, is negligible in every sum. `lm` is the
+  // logarithm of a mass that the sums contain.
+  bool negligible(double le, const Sizes& B, double lm) const noexcept {
+    const double lref = std::max(ref + std::log(mass), lm);
+    if (!(le <= kLogBlock + lref && le + std::log(B.x2) <= kLogBlock + ref + std::log(size.x2))) return false;
+    const double g[3] = {y_.g_mu, y_.g_phi, y_.g_beta};
+    const double h[6] = {y_.h_mumu, y_.h_muphi, y_.h_mubeta, y_.h_phiphi, y_.h_phibeta, y_.h_betabeta};
+    double u[3];
+    for (int i = 0; i < 3; ++i) {
+      u[i] = B.u[i] + std::fabs(g[i]) + std::max(shift_[i], std::fabs(s.d[i]));
+      if (!(le + std::log(u[i]) <= kLogBlock + ref + std::log(size.u[i]))) return false;
+    }
+    for (int i = 0, k = 0; order_ >= 2 && i < 3; ++i) {
+      for (int j = i; j < 3; ++j, ++k) {
+        const double H = u[i] * u[j] + B.h[k] + std::fabs(h[k]);
+        if (!(le + std::log(H) <= kLogBlock + ref + std::log(size.h[k]))) return false;
+      }
+    }
+    return true;
+  }
+
+  // Adds the block {x, ..., x + 2^m - 1}; FALSE, with the sums unchanged, if its error is not negligible
+  bool block(double x, int m, double lmass0) noexcept {
+    const double len = std::ldexp(1.0, m), H8 = 4.0 * len - 0.5; // half-length of the longer block
+    const DD l8 = detail::dd_shift(DD{x, 0.0}, -3.5 * len);
+    const double sup = sum_.error_bound_log(l8, m + 3) - std::log(4.0 / 3.0) - (m - 59) * kLn2;
+    if (!(sup < kInf)) return false;
+    const double xl = x - 3.5 * len - 1.125 * H8, xr = x - 3.5 * len + 3.125 * H8;
+    if (!(xr < last_)) return false;
+    const Sizes B = bounds(xl, xr, 1.875 * H8);
+    const double le = std::log(4.0 / 29.0) + m * kLn2 - 31.0 * std::log(30.0) + sup;
+    if (!(B.h[5] < kInf && B.h[0] < kInf)) return false;
+
+    const ScoreTotals old = *this;
+    const BlockRule& rule = block_rule(m);
+    double lp[16], at[16], top = -kInf;
+    ObsDerivs d[16];
+    for (int i = 0; i < 16; ++i) {
+      at[i] = x + (0.5 * (len - 1.0) + rule.x[i] * len);
+      d[i] = derivs_orth_real(at[i], k_, order_, false);
+      if (!d[i].valid) return false;
+      lp[i] = d[i].ll;
+      top = std::max(top, lp[i]);
+    }
+    // Moments of the block, then of the union, by the updates for disjoint sets
+    double mb = 0.0, eb = 0.0, vb = 0.0;
+    ScoreMoments sb{};
+    Sizes ab{};
+    for (int i = 0; i < 16; ++i) {
+      const double p = rule.w[i] * len * std::exp(lp[i] - top);
+      const ScoreMoments si = single_count(d[i], y_);
+      for (int j = 0, k = 0; j < 3; ++j) {
+        ab.u[j] += p * std::fabs(si.d[j]);
+        for (int n = j; n < 3; ++n, ++k) ab.h[k] += p * (std::fabs(si.d[j] * si.d[n]) + std::fabs(si.c[k]));
+      }
+      ab.x2 += p * at[i] * at[i];
+      merge(sb, mb, eb, vb, si, p, at[i], 0.0);
+    }
+    if (top > ref) rescale(top);
+    const double f = std::exp(top - ref);
+    for (int j = 0; j < 3; ++j) size.u[j] += f * ab.u[j];
+    for (int k = 0; k < 6; ++k) size.h[k] += f * ab.h[k];
+    size.x2 += f * ab.x2;
+    merge(s, mass, mean, var, sb, f * mb, eb, vb);
+    if (negligible(le, B, lmass0)) return true;
+    static_cast<ScoreTotals&>(*this) = old;
+    return false;
+  }
+
+  // TRUE if the counts after x are negligible, from P(k) <= P(x) e^{(k - x) lr}, summed over (x, 2 x], (2 x, 4 x], ...
+  // with the bounds of the score terms on each, down to powers below e^-1600. These are smaller than the inverse fourth
+  // power of any double, and the score terms grow at most as x^4 and as the inverse square of the smallest factor.
+  bool rest_negligible(double x, double lmass0) const noexcept {
+    if (!(x > k_.mu)) return false;
+    const double lp = k_.logpmf(x);
+    if (lp > kLogBlock + std::max(ref + std::log(mass), lmass0)) return false;
+    const double lr = (k_.b >= 0.0) ? -k_.rate_d1(k_.point(x)) : sum_.log_majorant(DD{x, 0.0}, lp);
+    if (!(lr < 0.0)) return false;
+    const double lq = lp - std::log(-std::expm1(lr));
+    double n = 0.0;
+    for (double lo = x; (lo - x) * lr > -1600.0; lo *= 2.0) n += 1.0;
+    for (double lo = x; (lo - x) * lr > -1600.0; lo *= 2.0) {
+      if (!(2.0 * lo < last_)) return false;
+      if (!negligible(lq + (lo - x) * lr + std::log(n), bounds(lo, 2.0 * lo, 0.0), lmass0)) return false;
+    }
+    return true;
+  }
+
+public:
+  // Union of (s, m, e, v) with a disjoint set (t, p, et, vt)
+  static void merge(ScoreMoments& s, double& m, double& e, double& v,
+                    const ScoreMoments& t, double p, double et, double vt) noexcept {
+    if (!(p > 0.0)) return;
+    const double total = m + p, Q = m / total, P = p / total, de = et - e;
+    v = Q * (v + P * de * de) + P * vt;
+    e += P * de;
+    double r[3];
+    for (int i = 0; i < 3; ++i) r[i] = t.u[i] - s.u[i];
+    for (int i = 0, k = 0; i < 3; ++i) {
+      for (int j = i; j < 3; ++j, ++k) s.c[k] = Q * (s.c[k] + P * r[i] * r[j]) + P * t.c[k];
+      s.u[i] += P * r[i];
+      s.d[i] = Q * s.d[i] + P * t.d[i];
+    }
+    m = total;
+  }
+
+private:
+  void rescale(double top) noexcept {
+    const double f = std::exp(ref - top);
+    mass *= f;
+    for (double& a : size.u) a *= f;
+    for (double& a : size.h) a *= f;
+    size.x2 *= f;
+    ref = top;
+  }
+};
+
 // Truncated and normalized LKD: score U(y) - E[U] and Hessian H(y) - E[H] - Cov(U) on the support of the value, which
 // leaves out a tied count. `valid` refers to the derivatives asked for; ll_trunc is the value whenever it is in range.
 // t_used is -1 without truncation and kMaxCount for an end beyond the int range.
@@ -589,10 +809,13 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   Law law(mu, phi, beta, true, t_cap, false);
   const bool blocks = order <= 0 && law.xm < kInf && law.xm >= 4096.0;
   if (blocks) law = Law(mu, phi, beta, true, t_cap);
-  // The pass ends without a value if the counts above kMaxCount are not negligible
+  // Counts above kMaxCount that are not negligible can only be added in blocks
+  bool far = false;
   if (!blocks && law.xm > kMaxCount && law.xm < kInf) {
     const Law full(mu, phi, beta, true, t_cap);
-    if (!(full.log_upper(kMaxCount) <= -kLogNegl)) law.log_z = std::numeric_limits<double>::quiet_NaN();
+    if (std::isnan(full.log_z)) law.log_z = full.log_z;
+    far = !(full.log_upper(kMaxCount) <= -kLogNegl);
+    if (far && order <= 0) law.log_z = std::numeric_limits<double>::quiet_NaN();
   }
   if (std::isnan(law.log_z)) {
     out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
@@ -628,21 +851,25 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
   // so that the log-probability of the largest term is -log(1 + rest).
   const double w = std::sqrt((1.0 - beta) / phi), a = mu * w, b = 1.0 - beta - w;
   double lp_max = -std::numeric_limits<double>::infinity(), rest = 0.0;
-  int x_max = -1;
+  double x_max = -1.0;
   // Moments of the score over the counts 1, 2, ... without log(mu / sqrt(phi)), and their mass relative to exp(lp1)
   ScoreMoments s1{};
   double lp1 = lp_max, m1 = 0.0;
   ScoreMoments s0{}; // count 0
   double ll_prev = lp_max, mean = 0.0, var = 0.0;
 
-  const int x0 = first_count(out.t_used, mu, b, beta);
-  for (int x = x0; x <= out.t_used; ++x) {
+  const double x0 = first_count(out.t_used, mu, b, beta), last = std::min(law.xm, 0x1p53 - 1.0);
+  ScoreSum tail(law.k, d_y, order, last); // the counts added in blocks
+  bool closed = false;                    // TRUE once the counts left out are known to be negligible
+  int singles = 0, wait = 0, back = 32; // single terms between attempts, doubled at each refusal
+  double x = x0;
+  for (; x <= last; x += 1.0) {
     // The vanishing factor E of the last count is left out here and joined below unless it is the observed one
     // Up to x = 3 it can be large against 1, and then its terms would cancel in the join
-    const bool end = order >= 1 && x != y && x >= 2 && law.k.b < 0.0 && static_cast<double>(x) == law.xm
-      && (x > 3 || law.k.near(DD{static_cast<double>(x), 0.0}, 1) <= 1.0);
+    const bool end = order >= 1 && x != y && x >= 2 && law.k.b < 0.0 && x == law.xm
+      && (x > 3 || law.k.near(DD{x, 0.0}, 1) <= 1.0);
     VanishingFactor E{};
-    const ObsDerivs d = (order >= 1 && x == y) ? d_y : derivs_orth(x, law.k, order, false, end ? &E : nullptr);
+    const ObsDerivs d = (order >= 1 && x == y) ? d_y : derivs_orth_real(x, law.k, order, false, end ? &E : nullptr);
     const bool split = E.f > 0.0;
     // Every count of the support has positive probability, so only the loss of the range of doubles or an
     // interrupt ends the pass
@@ -662,11 +889,11 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
       rest += q;
     }
     q /= 1.0 + rest;
-    const double dx = static_cast<double>(x) - mean;
+    const double dx = x - mean;
     mean += q * dx;
     var = (1.0 - q) * (var + q * dx * dx);
     if (order <= 0) {
-      if (tail_negligible(x, d.ll, ll_prev, lp_max, a, b, beta)) break;
+      if (tail_negligible(x, d.ll, ll_prev, lp_max, a, b, beta)) { closed = true; break; }
       ll_prev = d.ll;
       continue;
     }
@@ -701,19 +928,58 @@ inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
     // Score terms are of order 1/a for x >= 1 and 1/E, E the smallest factor of the count, so P(x) is
     // compared with E times the largest term of the counts x >= 1, which contains a
     if (x >= 2 && d.ll - lp1 <= -kLogNegl) {
-      const double lE = (law.k.b < 0.0) ? std::log(law.k.K * law.k.near(DD{static_cast<double>(x), 0.0}, 1)) : 0.0;
-      if (tail_negligible(x, d.ll, ll_prev, lp1 + std::min(lE, 0.0), a, b, beta)) break;
+      const double lE = (law.k.b < 0.0) ? std::log(law.k.K * law.k.near(DD{x, 0.0}, 1)) : 0.0;
+      // Above kMaxCount the ratio of two terms can be close to 1, and the rounding error of its logarithm is added
+      const double err = (x > kMaxCount)
+        ? 1e-14 * (1.0 + std::fabs(d.ll) + std::fabs(ll_prev) + std::log1p(x)) : 0.0;
+      if (tail_negligible(x, d.ll, ll_prev - err, lp1 + std::min(lE, 0.0), a, b, beta)) { closed = true; break; }
     }
-    if (x == kMaxCount || x - x0 >= kMaxTerms || detail::interrupted(1u)) {
+    if (++singles > kMaxTerms || detail::interrupted(1u)) {
       out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
       return out;
     }
     ll_prev = d.ll;
+    if (singles > kSingleTerms && --wait < 0) {
+      const double next = tail.run(x + 1.0, lp1, m1, s1.d);
+      if (next < 0.0) { closed = true; break; }
+      if (next > x + 1.0) {
+        x = next - 1.0;
+        ll_prev = law.k.logpmf(x);
+        back = 32;
+      } else if (far && (!(tail.mass > 0.0) || tail.exhausted() || singles > 2 * kSingleTerms)) {
+        break; // the counts above kMaxCount are out of reach of single terms
+      }
+      wait = back;
+      back = std::min(2 * back, 4096);
+    }
+  }
+  if (x > law.xm) closed = true; // no count is left
+  if (!closed) {
+    out.ll_trunc = std::numeric_limits<double>::quiet_NaN();
+    return out;
+  }
+  if (tail.mass > 0.0) {
+    // Union with the blocks; no count in them has half of the mass
+    if (tail.ref > lp_max) {
+      rest = (1.0 + rest) * std::exp(lp_max - tail.ref) - 1.0;
+      lp_max = tail.ref;
+      x_max = -1.0;
+    }
+    if (tail.ref > lp1) {
+      m1 *= std::exp(lp1 - tail.ref);
+      lp1 = tail.ref;
+    }
+    ScoreMoments none{};
+    double m = 1.0 + rest;
+    ScoreSum::merge(none, m, mean, var, none, tail.mass * std::exp(tail.ref - lp_max), tail.mean, tail.var);
+    rest += tail.mass * std::exp(tail.ref - lp_max);
+    double e = 0.0, v = 0.0;
+    ScoreSum::merge(s1, m1, e, v, tail.s, tail.mass * std::exp(tail.ref - lp1), 0.0, 0.0);
   }
 
   law.log_z = lp_max + std::log1p(rest);
-  if (rest < 1.0) {
-    law.top = static_cast<double>(x_max);
+  if (x_max >= 0.0 && rest < 1.0) {
+    law.top = x_max;
     law.lp_top = -std::log1p(rest);
   }
   out.valid = true;

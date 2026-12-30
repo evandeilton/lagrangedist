@@ -81,10 +81,15 @@ function, as needed by quadrature rules over long supports.
 The derivatives of \code{eval_trunc_orth} are sums over the support. For 4,427
 parameter sets with \eqn{\phi/\phi_{\min}}{phi/phi_min} from 1e-20 to 1 and
 supports of up to 1,100 counts, the largest error of a derivative was 4e-12 times
-the larger of one and its absolute value. For
-\eqn{\phi}{phi} next to \eqn{\phi_{\min}}{phi_min}, an evaluation takes about half a
-minute at \eqn{\beta}{beta} near -1e6, and for smaller \eqn{\beta}{beta} the
-result can be not valid, because the number of terms is limited.
+the larger of one and its absolute value. After 65,536 counts the rest of a support
+is added in blocks with an error bound. With
+\eqn{\beta}{beta} between -1e9 and -1e4 or \eqn{1 - \beta}{1 - beta} between 1e-9 and
+1e-4, the largest error measured was 2e-13 and an evaluation took at most 0.05 seconds. The
+result is not valid when the counts that contribute to the sums exceed about 9e15, as
+for \eqn{\phi}{phi} next to \eqn{\phi_{\min}}{phi_min} at \eqn{\beta}{beta} near
+-1e14. It is also not valid when counts above \code{.Machine$integer.max} contribute and
+cannot be added in blocks, as at \eqn{\beta = 0}{beta = 0} or where more than
+131,072 blocks or single counts would be needed.
 \code{qpd2_deriv_scalar} requires
 at least one trial. A derivative above the largest double, such as a second derivative
 for \eqn{p}{p} near 1e-160, is infinite with its sign, and \code{valid} is still \code{true}: the
