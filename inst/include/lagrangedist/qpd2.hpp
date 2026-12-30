@@ -318,6 +318,7 @@ inline FactorSums factor_sums(double B, double r, int m, int order) noexcept {
 // Log-PMF with its gradient and Hessian in (p, s, r). log P is the sum of log p (y >= 1), log(1 - p) (y < n), and
 // the logarithms of the factors p + y s + j r (j < y) and 1 - p + (n - y) s + j r (j < n - y) minus those of
 // 1 + n s + j r (j < n). Each sum of reciprocals has terms of one sign; only the three sums are subtracted.
+// Requires n >= 1.
 inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
                                    int order, bool check_full_support = true) noexcept {
   QPD2Deriv out{};

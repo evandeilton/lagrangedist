@@ -536,7 +536,9 @@ inline ScoreMoments single_count(const ObsDerivs& d, const ObsDerivs& y) noexcep
 }
 
 // Truncated and normalized LKD: score U(y) - E[U] and Hessian H(y) - E[H] - Cov(U) on the support of the value, which
-// leaves out a tied count. `valid` refers to the derivatives asked for; ll_trunc is the value whenever it is in range. t_used is -1 without truncation and kMaxCount for an end beyond the int range.
+// leaves out a tied count. `valid` refers to the derivatives asked for; ll_trunc is the value whenever it is in range.
+// t_used is -1 without truncation and kMaxCount for an end beyond the int range. The derivatives in mu lose accuracy
+// for phi / phi_min below about 1e-4.
 inline TruncEval eval_trunc_orth(int y, double mu, double phi, double beta,
                                  int order, int t_cap = -1) noexcept {
   TruncEval out{};
@@ -801,7 +803,7 @@ inline double lkd_quantile_scalar(double prob_in, double mu, double phi, double 
 // Returned by the samplers when a draw exceeds the int range or the work bound (NA_INTEGER in R)
 constexpr int kNoDraw = std::numeric_limits<int>::min();
 
-// Ch. 16 Thread-safe Galton-Watson Branching RNG (covers ALL non-truncated LKD via involution!)
+// Galton-Watson branching sampler (book, Ch. 16) for every non-truncated LKD; beta < 0 uses the equivalent beta
 template <typename URNG>
 inline int rlkd_branching(double mu, double phi, double beta, URNG& rng) {
   const double tb = fold_beta_nonneg(beta); // tb in [0, 1)

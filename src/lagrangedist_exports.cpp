@@ -286,7 +286,7 @@ IntegerVector rqpd2_cpp(int n_draws,
     return out;
   }
 
-  // General vectorized inversion (Rcpp::runif drawn on master thread -> 100% reproducible & thread-safe!)
+  // General vectorized inversion (uniform numbers are drawn on the main thread)
   NumericVector u = Rcpp::runif(n_draws);
   const double* pu = u.begin();
   const int* psz = size.begin();

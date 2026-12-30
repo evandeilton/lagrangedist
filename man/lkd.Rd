@@ -329,6 +329,11 @@ is truncated or a distribution function is requested, and the count is not outsi
 the support, or when 5e6 evaluations do not bring the bound of a sum below its
 limit. Long computations can be interrupted. \code{rlkd} returns integers, and \code{NA}
 with a warning for a draw of \code{.Machine$integer.max} or more.
+
+With \code{truncate = FALSE} and \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)},
+where a warning is given, the upper tail values of \code{plkd} need not be monotone in
+\code{q}. For \eqn{|\beta|}{|beta|} above 1e100 with a finite support, \code{qlkd} and \code{rlkd}
+can take about a second per value.
 }
 
 \section{Random generation}{
@@ -431,7 +436,7 @@ c(lkd = -fit$value, poisson = sum(dpois(y, mean(y), log = TRUE)))
 }
 \references{
 Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
-Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+\enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 
 Consul, P. C. and Famoye, F. (1996). Lagrangean Katz family of
 distributions. \emph{Communications in Statistics - Theory and Methods}, 25(2),

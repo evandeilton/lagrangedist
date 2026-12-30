@@ -28,7 +28,11 @@ Each family has the usual four functions, with prefixes \code{d}, \code{p}, \cod
 
 The computations are implemented in headers installed with the package,
 which other packages can use through \verb{LinkingTo: Rcpp, RcppArmadillo, lagrangedist} in \code{DESCRIPTION} and \verb{#include <lagrangedist.h>} in the C++
-sources. The interface consists of scalar functions in two namespaces:
+sources. The package also needs \code{Imports: Rcpp} with \code{importFrom(Rcpp, sourceCpp)}
+in \code{NAMESPACE}, \code{SystemRequirements: C++17}, and the libraries used by the
+headers, with the line \verb{PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)} in
+\code{src/Makevars} and \code{src/Makevars.win}.
+The interface consists of scalar functions in two namespaces:
 \tabular{lll}{
 \strong{Namespace} \tab \strong{Name} \tab \strong{Content} \cr
 \code{lkd} \tab \code{logpmf_orth} \tab log mass \cr
@@ -73,11 +77,34 @@ The argument \code{order} of the derivative functions selects the value only
 \code{derivs_orth_real} takes the count as a \code{double}: any non-negative integer, or a
 real number of at least 10, where the log mass is continued through the gamma
 function, as needed by quadrature rules over long supports.
+
+The derivatives of \code{eval_trunc_orth} are sums over the support. Those in
+\eqn{\mu}{mu} lose accuracy as \eqn{\phi/\phi_{\min}}{phi/phi_min} decreases. The
+largest relative error measured for the second derivative in
+\eqn{(\mu, \phi)}{(mu, phi)} was about 1e-11 at a ratio of 1e-6 and 1e-7 at 1e-10,
+and for the gradient in \eqn{\mu}{mu} about 1e-11 at 1e-10. For
+\eqn{\phi}{phi} next to \eqn{\phi_{\min}}{phi_min}, an evaluation takes about half a
+minute at \eqn{\beta}{beta} near -1e6, and for smaller \eqn{\beta}{beta} the
+result can be not valid, because the number of terms is limited.
+\code{qpd2_deriv_scalar} requires
+at least one trial, and a derivative above the largest double, as for
+\eqn{p}{p} near 1e-310, is infinite.
 }
 }
+\section{Limitations}{
+
+A warning that leaves a function of the package through
+\code{tryCatch(warning = )} or \code{options(warn = 2)} keeps the memory of that call
+allocated until the end of the session. \code{\link[=suppressWarnings]{suppressWarnings()}} and
+\code{\link[=withCallingHandlers]{withCallingHandlers()}} with a restart do not have this effect.
+
+\code{n.threads} is passed to OpenMP without an upper limit. It should not exceed
+the number of processor cores: a value of many thousands can end the R session.
+}
+
 \references{
 Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
-Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+\enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 }
 \seealso{
 Useful links:
@@ -88,11 +115,11 @@ Useful links:
 
 }
 \author{
-\strong{Maintainer}: José Evandeilton Lopes \email{evandeilton@gmail.com} (\href{https://orcid.org/0009-0007-5887-4084}{ORCID})
+\strong{Maintainer}: José Evandeilton Lopes \email{evandeilton@gmail.com} (\href{https://orcid.org/0009-0007-5887-4084}{ORCID}) [copyright holder]
 
 Authors:
 \itemize{
-  \item José Evandeilton Lopes \email{evandeilton@gmail.com} (\href{https://orcid.org/0009-0007-5887-4084}{ORCID})
+  \item José Evandeilton Lopes \email{evandeilton@gmail.com} (\href{https://orcid.org/0009-0007-5887-4084}{ORCID}) [copyright holder]
 }
 
 }

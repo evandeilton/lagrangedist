@@ -72,10 +72,24 @@ dqpd2(0:10, size = 10, prob = 0.3, s = 0.05, r = 0.02)
 Packages can call the scalar functions directly. Add to `DESCRIPTION`:
 
 ```
+Imports: Rcpp
 LinkingTo: Rcpp, RcppArmadillo, lagrangedist
+SystemRequirements: C++17
 ```
 
-and include the header:
+to `NAMESPACE`:
+
+```
+importFrom(Rcpp, sourceCpp)
+```
+
+and, to `src/Makevars` and `src/Makevars.win`, the libraries used by the headers:
+
+```
+PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
+```
+
+Then include the header:
 
 ```cpp
 // [[Rcpp::depends(RcppArmadillo, lagrangedist)]]
@@ -95,9 +109,10 @@ Rcpp::List lkd_score(int y, double mu, double phi, double beta) {
 }
 ```
 
-See `?lagrangedist` for the available functions.
+See `?lagrangedist` for the available functions. For the introduction in
+`vignette("lagrangedist")`, install with `build_vignettes = TRUE`.
 
 ## References
 
 Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
-Birkhauser, Boston.
+Birkhäuser, Boston.
