@@ -242,3 +242,43 @@ test_that("Elements with a missing argument give no domain warning", {
   expect_warning(dlkd(c(NA, 1), 3, 0.5), "untruncated distribution")
   expect_warning(plkd(c(1, NA), 3, c(0.5, 2)), "untruncated distribution")
 })
+
+# Calls of the eight functions with a truncation argument, as functions of truncate and t.cap
+trunc_calls <- list(
+  dlkd = function(...) dlkd(0:5, 3, 2, ...),
+  plkd = function(...) plkd(0:5, 3, 2, ...),
+  qlkd = function(...) qlkd(c(0.5, 0.999), 3, 2, ...),
+  rlkd = function(...) { set.seed(1); rlkd(50, 3, 2, ...) },
+  dzilkd = function(...) dzilkd(0:5, 3, 2, pi = 0.2, ...),
+  pzilkd = function(...) pzilkd(0:5, 3, 2, pi = 0.2, ...),
+  qzilkd = function(...) qzilkd(c(0.5, 0.999), 3, 2, pi = 0.2, ...),
+  rzilkd = function(...) { set.seed(1); rzilkd(50, 3, 2, pi = 0.2, ...) }
+)
+
+test_that("truncate is coerced as the other flags, and NA or a longer vector is an error", {
+  for (f in names(trunc_calls)) {
+    g <- trunc_calls[[f]]
+    yes <- g(truncate = TRUE, t.cap = 4)
+    no <- g(truncate = FALSE, t.cap = 4)
+    expect_false(identical(yes, no), info = f)
+    for (v in list(1, 1L, "TRUE")) expect_identical(g(truncate = v, t.cap = 4), yes, info = f)
+    expect_identical(g(truncate = 0, t.cap = 4), no, info = f)
+    for (v in list(NA, c(TRUE, TRUE), "a", NULL, logical(0))) {
+      expect_error(g(truncate = v), "'truncate' must be TRUE or FALSE", info = f)
+    }
+  }
+  # The flag also decides the warning for phi below its minimum
+  expect_silent(dlkd(1, 0.3, 0.4, truncate = 1))
+})
+
+test_that("t.cap is NULL or a single positive integer", {
+  for (f in names(trunc_calls)) {
+    g <- trunc_calls[[f]]
+    expect_identical(g(truncate = TRUE, t.cap = 4), g(truncate = TRUE, t.cap = 4L), info = f)
+    expect_silent(g(truncate = TRUE, t.cap = .Machine$integer.max))
+    expect_silent(g(truncate = TRUE, t.cap = 1))
+    for (v in list(0, -5, NA, NA_real_, NaN, Inf, 2.7, 1e10, c(2, 3), numeric(0), "4", TRUE)) {
+      expect_error(g(truncate = TRUE, t.cap = v), "'t.cap' must be NULL or a single integer", info = f)
+    }
+  }
+})
