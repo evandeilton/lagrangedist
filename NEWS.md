@@ -1,4 +1,4 @@
-# lagrangedist (development version)
+# lagrangedist 0.1.2
 
 * A call whose warning is caught with `tryCatch()`, or turned into an error by
   `options(warn = 2)`, releases its memory. After such a warning in a sampler,
