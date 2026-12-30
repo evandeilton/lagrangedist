@@ -116,9 +116,17 @@
 #' (32 machine epsilons), where \eqn{F}{F} is evaluated by `pqpd2` with the same
 #' `lower.tail` and `log.p`; it is monotone in `p`. As in base R, `pqpd2` uses
 #' `floor(q + 1e-7)`, so that a value just below an integer, such as
-#' `2.9999999999`, is treated as that integer. The cost is proportional to `size`.
-#' `qqpd2`, and `pqpd2` when a call uses the same parameters more than once,
-#' tabulate the whole support, which can take half a minute for `size = 1e8`.
+#' `2.9999999999`, is treated as that integer.
+#'
+#' A sum starts at an end of the support. Terms at that end are left out only if
+#' an upper bound of their total is below \eqn{e^{-75}}{e^-75} of the sum. The cost of a
+#' value is therefore proportional to its distance from the end or, for a large
+#' `size`, to a few dozen standard deviations if that is less. Partial sums are
+#' stored by `qqpd2`, and by `pqpd2` when consecutive elements have the same
+#' parameters, so that further values need few new terms; the values do not depend
+#' on this. The quantiles of probabilities 0 and 1 need no sum. For a standard
+#' deviation comparable to `size`, one value can still take from 5 to 20 seconds at
+#' `size = 1e8`.
 #'
 #' @section Random generation:
 #' `rqpd2` uses uniform numbers from the R random number generator, so results
@@ -134,7 +142,7 @@
 #' `method = "alias"` builds one table of Walker (1977) for each distinct set of
 #' `size`, `prob`, `s` and `r` and uses two uniform numbers per draw; it is
 #' efficient when each set is used for many draws. A table has `size + 1` entries,
-#' so its memory is proportional to `size`;
+#' so its memory is proportional to `size`, 16 bytes per entry while it is built;
 #' for `size = .Machine$integer.max` it cannot be indexed, and the draws of a law
 #' that is not a point mass are `NA`, with a warning. `method = "auto"` selects
 #' the alias method for scalar parameters, `n >= 100` and a smaller `size`, and

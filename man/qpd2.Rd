@@ -219,9 +219,17 @@ obtained as \code{1 - F(q)}. \code{qqpd2} returns the smallest integer \eqn{y}{y
 (32 machine epsilons), where \eqn{F}{F} is evaluated by \code{pqpd2} with the same
 \code{lower.tail} and \code{log.p}; it is monotone in \code{p}. As in base R, \code{pqpd2} uses
 \code{floor(q + 1e-7)}, so that a value just below an integer, such as
-\code{2.9999999999}, is treated as that integer. The cost is proportional to \code{size}.
-\code{qqpd2}, and \code{pqpd2} when a call uses the same parameters more than once,
-tabulate the whole support, which can take half a minute for \code{size = 1e8}.
+\code{2.9999999999}, is treated as that integer.
+
+A sum starts at an end of the support. Terms at that end are left out only if
+an upper bound of their total is below \eqn{e^{-75}}{e^-75} of the sum. The cost of a
+value is therefore proportional to its distance from the end or, for a large
+\code{size}, to a few dozen standard deviations if that is less. Partial sums are
+stored by \code{qqpd2}, and by \code{pqpd2} when consecutive elements have the same
+parameters, so that further values need few new terms; the values do not depend
+on this. The quantiles of probabilities 0 and 1 need no sum. For a standard
+deviation comparable to \code{size}, one value can still take from 5 to 20 seconds at
+\code{size = 1e8}.
 }
 
 \section{Random generation}{
@@ -239,7 +247,7 @@ Famoye, 2006, pp. 317-318) with one uniform number per draw.
 \code{method = "alias"} builds one table of Walker (1977) for each distinct set of
 \code{size}, \code{prob}, \code{s} and \code{r} and uses two uniform numbers per draw; it is
 efficient when each set is used for many draws. A table has \code{size + 1} entries,
-so its memory is proportional to \code{size};
+so its memory is proportional to \code{size}, 16 bytes per entry while it is built;
 for \code{size = .Machine$integer.max} it cannot be indexed, and the draws of a law
 that is not a point mass are \code{NA}, with a warning. \code{method = "auto"} selects
 the alias method for scalar parameters, \code{n >= 100} and a smaller \code{size}, and

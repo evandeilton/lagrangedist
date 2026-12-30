@@ -422,6 +422,47 @@ inline arma::mat33 qpd2_canonical_fisher_scalar(int n, double p, double s, doubl
   return I;
 }
 
+// Upper bounds of sums of probabilities from an end of the support. In the notation of qpd2_logpmf_scalar, with
+// r >= 0, S decreasing and M1/r, M2/r > 1, its first form gives, for 0 < y < n and A, A1, A2 > 0,
+//   P(y) <= e^(1/6) pi^(-1/2) p q (1/A1 + 1/A2) exp{-E(y)} < p q (1/A1 + 1/A2) exp{-E(y)}.
+// D(x, m) is convex in (x, m) and its arguments are linear in y, so E is convex, with minimum E(n p) = 0.
+// From an end towards n p, E does not increase, and A1 and A2 are at least their smaller value at the two counts.
+class TailBound {
+public:
+  TailBound(int n, double p, double s, double r) noexcept
+    : n_(static_cast<double>(n)), p_(p), r_(std::fabs(r)), pd_{p, 0.0}, qd_(detail::two_sum(1.0, -p)),
+      sd_{s, 0.0}, td_(detail::two_sum(s, r)) {
+    if (r < 0.0) std::swap(sd_, td_);
+  }
+
+  // E(y), NaN where the first form does not apply
+  double deviance(double y) const noexcept {
+    const DD one{1.0, 0.0};
+    const double z = n_ - y, A = linear_factor(one, n_, sd_).h, M = linear_factor(one, n_, td_).h;
+    const double A1 = factor1(y), A2 = factor2(y);
+    const double M1 = linear_factor(pd_, y, td_).h, M2 = linear_factor(qd_, z, td_).h;
+    if (!(A > 0.0 && A1 > 0.0 && A2 > 0.0 && M1 > 0.0 && M2 > 0.0)) return detail::kNaN;
+    const DD g = detail::two_prod(n_, p_);
+    const double del = ((y - g.h) - g.l) / M;
+    return deviance_count(y, share(n_, M1, M), del) + deviance_count(z, share(n_, M2, M), -del)
+      + deviance_step(A1, A, M1, M, del, r_) + deviance_step(A2, A, M2, M, -del, r_);
+  }
+
+  // Logarithm of a bound of the sum over the counts from `end` = 1 or n - 1 to y, on the same side of n p;
+  // Inf or NaN without a bound
+  double log_sum(double end, double y) const noexcept {
+    const double a1 = std::min(factor1(end), factor1(y)), a2 = std::min(factor2(end), factor2(y));
+    if (!(a1 > 0.0 && a2 > 0.0)) return detail::kInf;
+    return std::log(std::fabs(y - end) + 1.0) + std::log(p_ * qd_.h / a1 + p_ * qd_.h / a2) - deviance(y);
+  }
+
+private:
+  double n_, p_, r_;
+  DD pd_, qd_, sd_, td_;
+  double factor1(double y) const noexcept { return linear_factor(pd_, y, sd_).h; }
+  double factor2(double y) const noexcept { return linear_factor(qd_, n_ - y, sd_).h; }
+};
+
 // Distribution function of one parameter set. The side with probability at most 1/2 is summed from its
 // far end, relative to its largest term, and the other side is its complement.
 class Law {
@@ -441,15 +482,13 @@ public:
       return log_p ? (one ? 0.0 : -std::numeric_limits<double>::infinity()) : (one ? 1.0 : 0.0);
     }
     const int qi = static_cast<int>(qf);
-    if (static_cast<int>(lower_.size()) - 1 == n_) return combine(lower_[qi], upper_[qi], lower_tail, log_p);
-    if (!below_.empty()) return combine(sum(0, qi, 1), sum(n_, qi + 1, -1), lower_tail, log_p);
     // The side away from the mean is tried first
     if (qf < dn * p_) {
-      const double lo = sum(0, qi, 1);
-      return combine(lo, (lo > -detail::kLn2) ? sum(n_, qi + 1, -1) : 0.0, lower_tail, log_p);
+      const double lo = lower_sum(qi);
+      return combine(lo, (lo > -detail::kLn2) ? upper_sum(qi) : 0.0, lower_tail, log_p);
     }
-    const double up = sum(n_, qi + 1, -1);
-    return combine((up > -detail::kLn2) ? sum(0, qi, 1) : 0.0, up, lower_tail, log_p);
+    const double up = upper_sum(qi);
+    return combine((up > -detail::kLn2) ? lower_sum(qi) : 0.0, up, lower_tail, log_p);
   }
 
   // Quantile inf{x in 0..n : F(x) >= p}, with F as computed by cdf on the same scale
@@ -464,56 +503,143 @@ public:
       const bool zero = log_p ? prob < 0.0 : prob == 0.0;
       return (zero == lower_tail) ? 0.0 : dn;
     }
-    tabulate();
+    keep_sums();
+    // A comparison with prob is decided by the side with fewer counts unless the two are within 1e-10, far above
+    // the rounding error of either side; cdf decides there, so that the result is the same as with cdf alone
+    const double target = log_p ? std::exp(prob) : prob;
+    const auto value = [&](double v) {
+      const int q = static_cast<int>(v);
+      const bool below = q < n_ / 2;
+      const double ls = below ? lower_sum(q) : upper_sum(q);
+      const bool direct = below == lower_tail;
+      const double f = direct ? std::exp(ls) : -std::expm1(ls);
+      if (!(std::fabs(f - target) > 1e-10)) return cdf(v, lower_tail, log_p);
+      return !log_p ? f : direct ? ls : log1m_exp(ls);
+    };
     return detail::quantile_by_bisection(prob, lower_tail, log_p, std::floor(dn * p_), std::ceil(std::sqrt(dn)),
-      dn, [&](double v) { return cdf(v, lower_tail, log_p); });
+      dn, value);
   }
 
-  // All partial sums in two passes, with the order of addition of sum(), so that cdf is unchanged
-  void tabulate() {
-    if (kind != LawKind::regular || !lower_.empty() || !below_.empty()) return;
-    if (n_ > kMaxTable) {
-      // Partial sums every stride_ counts; sum() continues from the nearest one in the same order
-      stride_ = n_ / kMaxTable + 1;
-      LogSum a, b;
-      for (int k = 0; k <= n_ - stride_; ++k) {
-        a.add(qpd2_logpmf_scalar(k, n_, p_, s_, r_, false));
-        if ((k + 1) % stride_ == 0) below_.push_back(a);
-        b.add(qpd2_logpmf_scalar(n_ - k, n_, p_, s_, r_, false));
-        if ((k + 1) % stride_ == 0) above_.push_back(b);
-        if ((k & 1023) == 1023 && detail::interrupted(2048)) break;
-      }
-      return;
-    }
-    std::vector<double> lp(n_ + 1);
-    for (int k = 0; k <= n_ && !((k & 1023) == 1023 && detail::interrupted(1024)); ++k) lp[k] = qpd2_logpmf_scalar(k, n_, p_, s_, r_, false);
-    upper_.assign(n_ + 1, -std::numeric_limits<double>::infinity());
-    lower_.assign(n_ + 1, 0.0);
-    LogSum a, b;
-    for (int k = 0; k <= n_; ++k) { a.add(lp[k]); lower_[k] = std::min(a.value(), 0.0); }
-    for (int k = n_; k >= 1; --k) { b.add(lp[k]); upper_[k - 1] = std::min(b.value(), 0.0); }
-  }
+  // From now on the partial sums are stored as far as they have been asked for; cdf is unchanged
+  void keep_sums() noexcept { keep_ = true; }
 
 private:
-  static constexpr int kMaxTable = 1000000; // memory limit, 24 MB; results do not depend on it
+  static constexpr int kMaxTable = 1000000; // sums stored per run and side, about; results do not depend on it
+  static constexpr int kPlain = 1024; // terms from the end that are always added
+
+  // Sums over the counts from one end of the support, i = 0, 1, ... being the distance from it. A run starts at
+  // `from` and gives the sums for i >= `first`. Run 0 has all terms. In the others the terms i = 1, ..., from - 1
+  // are left out: they are below e^-75 of the sum by TailBound, less than the rounding error of the sum.
+  struct Run {
+    int from = 0, first = 0, stride = 1;
+    LogSum start;                    // the term of the end itself if from > 0
+    std::vector<double> terms, sums; // for stride 1: logarithms of the terms i = from, from + 1, ... and of the sums
+    std::vector<LogSum> saved;       // state after each `stride` terms, or after the last one for stride 1
+  };
+  struct Side { std::vector<Run> runs; bool complete = false; };
+
   int n_ = 0;
   double p_ = 0.0, s_ = 0.0, r_ = 0.0;
-  std::vector<double> lower_, upper_; // logarithms of both partial sums at 0..n
-  std::vector<LogSum> below_, above_; // sums of the first and of the last i * stride_ terms
-  int stride_ = 1;
+  bool keep_ = false;
+  mutable Side lower_, upper_; // storage only: the value of a sum does not depend on it
 
-  double sum(int from, int to, int step) const noexcept {
-    LogSum acc;
-    const std::vector<LogSum>& saved = (step > 0) ? below_ : above_;
-    const int i = std::min(((to - from) * step + 1) / stride_, static_cast<int>(saved.size()));
-    if (i > 0) {
-      acc = saved[i - 1];
-      from += step * i * stride_;
+  double lower_sum(int q) const { return sum(lower_, true, q); }          // log P(Y <= q)
+  double upper_sum(int q) const { return sum(upper_, false, n_ - 1 - q); } // log P(Y > q)
+  int count(bool lower, int i) const noexcept { return lower ? i : n_ - i; }
+  double term(bool lower, int i) const noexcept { return qpd2_logpmf_scalar(count(lower, i), n_, p_, s_, r_, false); }
+  int mean_distance(bool lower) const noexcept { return static_cast<int>(static_cast<double>(n_) * (lower ? p_ : 1.0 - p_)); }
+
+  // The same term, taken from a run of either side that has it
+  double stored_term(bool lower, int i) const noexcept {
+    for (const bool same : {false, true}) {
+      const int j = same ? i : n_ - i;
+      for (const Run& run : ((same == lower) ? lower_ : upper_).runs) {
+        if (j >= run.from && j - run.from < static_cast<int>(run.sums.size())) return run.terms[j - run.from];
+      }
     }
-    unsigned done = 0;
-    for (int k = from; k != to + step; k += step) {
-      acc.add(qpd2_logpmf_scalar(k, n_, p_, s_, r_, false));
-      if ((++done & 1023u) == 0 && detail::interrupted(1024)) break;
+    return term(lower, i);
+  }
+
+  void add_run(Side& side, bool lower, int from, int first) const {
+    Run run;
+    run.from = from;
+    run.first = first;
+    // cdf sums up to about the mean and quantile up to n / 2, which can be far beyond the mean
+    run.stride = std::max(0, std::max(mean_distance(lower), n_ / 2) - from) / kMaxTable + 1;
+    if (from > 0) run.start.add(term(lower, 0));
+    side.runs.push_back(std::move(run));
+  }
+
+  // The next run ends its use at E = 750, 3000, 12000, ...: the first one gives every probability above 1e-308
+  void next_run(Side& side, bool lower) const {
+    const TailBound bound(n_, p_, s_, r_);
+    const auto y = [&](int i) { return static_cast<double>(count(lower, i)); };
+    // Largest i in 1..hi for which a condition that holds towards the end is true, 0 if there is none
+    const auto last = [](int hi, const auto& holds) {
+      if (hi < 1 || !holds(1)) return 0;
+      int lo = 1;
+      for (++hi; hi - lo > 1;) {
+        const int mid = lo + (hi - lo) / 2;
+        (holds(mid) ? lo : hi) = mid;
+      }
+      return lo;
+    };
+    const double level = std::ldexp(750.0, 2 * (static_cast<int>(side.runs.size()) - 1));
+    const int first = last(std::min(mean_distance(lower), n_ - 1), [&](int i) { return bound.deviance(y(i)) >= level; });
+    const double limit = (first > kPlain) ? term(lower, first) - 75.0 : -detail::kInf;
+    const int from = last(first - 1, [&](int i) { return bound.log_sum(y(1), y(i)) <= limit; });
+    if (from > 0) add_run(side, lower, from + 1, first);
+    else side.complete = true;
+  }
+
+  // Run that gives the sum up to the distance i; the choice depends only on the law and on i
+  Run& run_for(Side& side, bool lower, int i) const {
+    if (side.runs.empty()) add_run(side, lower, 0, 0);
+    for (std::size_t k = 1; i >= kPlain; ++k) {
+      if (k == side.runs.size() && !side.complete) next_run(side, lower);
+      if (k == side.runs.size()) break;
+      if (i >= side.runs[k].first) return side.runs[k];
+    }
+    return side.runs[0];
+  }
+
+  // Logarithm of the sum over the counts at distances 0, ..., i from an end, in this order; NaN if interrupted
+  double sum(Side& side, bool lower, int i) const {
+    LogSum acc;
+    if (!keep_ && i < kPlain) {
+      for (int j = 0; j <= i; ++j) acc.add(term(lower, j));
+      return std::min(acc.value(), 0.0);
+    }
+    Run& run = run_for(side, lower, i);
+    const int m = i - run.from + 1; // terms after the start
+    const auto stop = [](int j) { return (j & 1023) == 1023 && detail::interrupted(1024); };
+    acc = run.start;
+    if (keep_ && run.stride == 1) {
+      const int have = static_cast<int>(run.sums.size());
+      if (m <= have) return run.sums[m - 1];
+      if (have > 0) acc = run.saved[0];
+      run.terms.resize(m);
+      for (int j = have; j < m; ++j) {
+        run.terms[j] = stored_term(lower, run.from + j);
+        if (stop(j)) return detail::kNaN;
+      }
+      run.sums.resize(m);
+      for (int j = have; j < m; ++j) {
+        acc.add(run.terms[j]);
+        run.sums[j] = std::min(acc.value(), 0.0);
+      }
+      run.saved.assign(1, acc);
+      return run.sums[m - 1];
+    }
+    int j = 0;
+    if (keep_) {
+      j = std::min(m / run.stride, static_cast<int>(run.saved.size())) * run.stride;
+      if (j > 0) acc = run.saved[j / run.stride - 1];
+    }
+    for (; j < m; ++j) {
+      acc.add(term(lower, run.from + j));
+      if (keep_ && (j + 1) % run.stride == 0) run.saved.push_back(acc);
+      if (stop(j)) return detail::kNaN;
     }
     return std::min(acc.value(), 0.0);
   }
@@ -526,13 +652,13 @@ private:
   }
 };
 
-// Law of one parameter set, kept while the parameters repeat; its partial sums are tabulated from the
+// Law of one parameter set, kept while the parameters repeat; its partial sums are stored from the
 // second use on
 class LawCache {
 public:
   Law& get(int n, double p, double s, double r) {
     if (used_ && n == n_ && p == p_ && s == s_ && r == r_) {
-      law_.tabulate();
+      law_.keep_sums();
     } else {
       law_ = Law(n, p, s, r);
       n_ = n; p_ = p; s_ = s; r_ = r;
@@ -582,16 +708,12 @@ struct AliasTable {
     K = n + 1;
     prob.assign(K, 0.0);
     alias.assign(K, 0);
-    std::vector<double> scaled(K, 0.0);
-    std::vector<int> small_idx, large_idx;
-    small_idx.reserve(K);
-    large_idx.reserve(K);
 
     CompensatedSum sum_p;
     for (int k = 0; k < K; ++k) {
       if ((k & 1023) == 1023 && detail::interrupted(1024)) return false;
-      scaled[k] = std::exp(qpd2_logpmf_scalar(k, n, p, s, r, false));
-      sum_p.add(scaled[k]);
+      prob[k] = std::exp(qpd2_logpmf_scalar(k, n, p, s, r, false));
+      sum_p.add(prob[k]);
     }
     if (std::isnan(sum_p.value())) return false;
     const double factor = static_cast<double>(K) / sum_p.value();
@@ -599,22 +721,23 @@ struct AliasTable {
     // Each such step moves a probability by at most 2^-46, and the moves add up along the table.
     const double tie = std::min(static_cast<double>(K) * 0x1p-46, 0x1p-30);
     const auto snap = [tie](double v) { return (std::fabs(v - 1.0) <= tie) ? 1.0 : v; };
+    // Two stacks in one array, as an index is in one of them at most: entries below 1 are idx[0], ..., idx[ns - 1],
+    // the others idx[K - 1], ..., idx[nl], each with its top at the inner end
+    std::vector<int> idx(K);
+    int ns = 0, nl = K;
+    const auto push = [&](int k) { (prob[k] < 1.0) ? idx[ns++] = k : idx[--nl] = k; };
     for (int k = 0; k < K; ++k) {
-      scaled[k] = snap(scaled[k] * factor);
-      if (scaled[k] < 1.0) small_idx.push_back(k);
-      else large_idx.push_back(k);
+      prob[k] = snap(prob[k] * factor);
+      push(k);
     }
-    while (!small_idx.empty() && !large_idx.empty()) {
-      int l = small_idx.back(); small_idx.pop_back();
-      int g = large_idx.back(); large_idx.pop_back();
-      prob[l] = scaled[l];
-      alias[l] = g;
-      scaled[g] = snap((scaled[g] + scaled[l]) - 1.0);
-      if (scaled[g] < 1.0) small_idx.push_back(g);
-      else large_idx.push_back(g);
+    while (ns > 0 && nl < K) {
+      const int l = idx[--ns], g = idx[nl++];
+      alias[l] = g; // prob[l] keeps its value
+      prob[g] = snap((prob[g] + prob[l]) - 1.0);
+      push(g);
     }
-    while (!large_idx.empty()) { prob[large_idx.back()] = 1.0; large_idx.pop_back(); }
-    while (!small_idx.empty()) { prob[small_idx.back()] = 1.0; small_idx.pop_back(); }
+    while (nl < K) prob[idx[nl++]] = 1.0;
+    while (ns > 0) prob[idx[--ns]] = 1.0;
     return true;
   }
 

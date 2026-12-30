@@ -8,6 +8,10 @@
   processors available, so that a very large value does not end the session.
 * `dqpd2()` keeps its relative accuracy at 0 and `size` for large sizes when that
   probability is near 1, and is much faster there.
+* `pqpd2()` and `qqpd2()` compute only the terms they need, so that end probabilities,
+  short tails and narrow distributions are fast for large sizes. `pqpd2()` gives
+  identical values for repeated and for single parameters, and the alias method of
+  `rqpd2()` uses less memory.
 
 # lagrangedist 0.1.1
 
