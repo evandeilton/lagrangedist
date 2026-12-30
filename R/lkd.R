@@ -252,8 +252,9 @@
 #'   \eqn{P(Y \le q)}{P(Y <= q)}, otherwise \eqn{P(Y > q)}{P(Y > q)}.
 #' @param truncate Logical; if `TRUE`, the truncated and normalized
 #'   distribution is used.
-#' @param t.cap Upper truncation point, a single positive integer or `NULL`;
-#'   it has an effect only when the argument `truncate` is `TRUE`.
+#' @param t.cap Upper truncation point, a single integer from 1 to
+#'   `.Machine$integer.max`, or `NULL` for none; other values are an error. It
+#'   has an effect only when the argument `truncate` is `TRUE`.
 #' @param method Sampling algorithm: `"auto"` (default), `"inversion"` or
 #'   `"branching"`.
 #' @param n.threads Single integer, the number of OpenMP threads. Threads are
@@ -582,7 +583,7 @@ NULL
     }
     phi <- .phi_from_b(phi, beta)
   }
-  if (!isTRUE(truncate)) .check_lkd_domain(m, a, mu, phi, beta, pi)
+  if (!truncate) .check_lkd_domain(m, a, mu, phi, beta, pi)
   if (min(lens) < m) {
     if (is.null(n)) a <- rep_len(a, m)
     mu <- rep_len(mu, m)
@@ -599,6 +600,15 @@ NULL
   x <- suppressWarnings(as.logical(x))
   if (length(x) != 1L || is.na(x)) stop("'", name, "' must be TRUE or FALSE", call. = FALSE)
   x
+}
+
+# Truncation point for the compiled code, where -1 means none; other values than a positive integer are errors
+.as_cap <- function(x) {
+  if (is.null(x)) return(-1L)
+  if (!is.numeric(x) || length(x) != 1L || is.na(x) || x < 1 || x > .Machine$integer.max || x != floor(x)) {
+    stop("'t.cap' must be NULL or a single integer from 1 to .Machine$integer.max", call. = FALSE)
+  }
+  as.integer(x)
 }
 
 # Result of the samplers for a zero-length parameter, as in base R
@@ -620,11 +630,12 @@ NULL
 #' @export
 dlkd <- function(x, mu, phi = 1, beta = 0, b = NULL, log = FALSE,
                  truncate = FALSE, t.cap = NULL, n.threads = 1L) {
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   rc <- .recycle_lkd(x, mu, phi, beta, b, truncate = truncate)
   if (rc$m == 0L) return(numeric(0))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   dlkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
-           log_p = .as_flag(log, "log"), truncate = isTRUE(truncate),
+           log_p = .as_flag(log, "log"), truncate = truncate,
            t_cap = tc, n_threads = as.integer(n.threads))
 }
 
@@ -633,12 +644,13 @@ dlkd <- function(x, mu, phi = 1, beta = 0, b = NULL, log = FALSE,
 plkd <- function(q, mu, phi = 1, beta = 0, b = NULL,
                  lower.tail = TRUE, log.p = FALSE,
                  truncate = FALSE, t.cap = NULL, n.threads = 1L) {
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   rc <- .recycle_lkd(q, mu, phi, beta, b, truncate = truncate)
   if (rc$m == 0L) return(numeric(0))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   plkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
            lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
-           truncate = isTRUE(truncate), t_cap = tc,
+           truncate = truncate, t_cap = tc,
            n_threads = as.integer(n.threads))
 }
 
@@ -647,12 +659,13 @@ plkd <- function(q, mu, phi = 1, beta = 0, b = NULL,
 qlkd <- function(p, mu, phi = 1, beta = 0, b = NULL,
                  lower.tail = TRUE, log.p = FALSE,
                  truncate = FALSE, t.cap = NULL, n.threads = 1L) {
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   rc <- .recycle_lkd(p, mu, phi, beta, b, truncate = truncate)
   if (rc$m == 0L) return(numeric(0))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   qlkd_cpp(rc$a, rc$mu, rc$phi, rc$beta,
            lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
-           truncate = isTRUE(truncate), t_cap = tc,
+           truncate = truncate, t_cap = tc,
            n_threads = as.integer(n.threads))
 }
 
@@ -664,14 +677,15 @@ rlkd <- function(n, mu, phi = 1, beta = 0, b = NULL,
   if (length(n) > 1L) n <- length(n)
   n <- as.integer(n)
   if (is.na(n) || n < 0L) stop("invalid arguments: 'n' must be a non-negative integer")
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   if (n == 0L) return(integer(0))
   method <- match.arg(method)
   mcode <- switch(method, auto = 0L, inversion = 1L, branching = 2L)
   rc <- .recycle_lkd(NULL, mu, phi, beta, b, truncate = truncate, n = n)
   if (rc$m == 0L) return(.na_draws(n))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   rlkd_cpp(n, rc$mu, rc$phi, rc$beta,
-           method_code = mcode, truncate = isTRUE(truncate),
+           method_code = mcode, truncate = truncate,
            t_cap = tc, n_threads = as.integer(n.threads))
 }
 
@@ -701,11 +715,12 @@ lkd_support_end <- function(mu, phi = 1, beta = 0) {
 #' @export
 dzilkd <- function(x, mu, phi = 1, beta = 0, pi = 0, b = NULL, log = FALSE,
                    truncate = FALSE, t.cap = NULL, n.threads = 1L) {
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   rc <- .recycle_lkd(x, mu, phi, beta, b, pi, truncate)
   if (rc$m == 0L) return(numeric(0))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   dzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
-             log_p = .as_flag(log, "log"), truncate = isTRUE(truncate),
+             log_p = .as_flag(log, "log"), truncate = truncate,
              t_cap = tc, n_threads = as.integer(n.threads))
 }
 
@@ -714,12 +729,13 @@ dzilkd <- function(x, mu, phi = 1, beta = 0, pi = 0, b = NULL, log = FALSE,
 pzilkd <- function(q, mu, phi = 1, beta = 0, pi = 0, b = NULL,
                    lower.tail = TRUE, log.p = FALSE,
                    truncate = FALSE, t.cap = NULL, n.threads = 1L) {
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   rc <- .recycle_lkd(q, mu, phi, beta, b, pi, truncate)
   if (rc$m == 0L) return(numeric(0))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   pzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
              lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
-             truncate = isTRUE(truncate), t_cap = tc,
+             truncate = truncate, t_cap = tc,
              n_threads = as.integer(n.threads))
 }
 
@@ -728,12 +744,13 @@ pzilkd <- function(q, mu, phi = 1, beta = 0, pi = 0, b = NULL,
 qzilkd <- function(p, mu, phi = 1, beta = 0, pi = 0, b = NULL,
                    lower.tail = TRUE, log.p = FALSE,
                    truncate = FALSE, t.cap = NULL, n.threads = 1L) {
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   rc <- .recycle_lkd(p, mu, phi, beta, b, pi, truncate)
   if (rc$m == 0L) return(numeric(0))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   qzilkd_cpp(rc$a, rc$mu, rc$phi, rc$beta, rc$pi,
              lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
-             truncate = isTRUE(truncate), t_cap = tc,
+             truncate = truncate, t_cap = tc,
              n_threads = as.integer(n.threads))
 }
 
@@ -744,11 +761,12 @@ rzilkd <- function(n, mu, phi = 1, beta = 0, pi = 0, b = NULL,
   if (length(n) > 1L) n <- length(n)
   n <- as.integer(n)
   if (is.na(n) || n < 0L) stop("invalid arguments: 'n' must be a non-negative integer")
+  truncate <- .as_flag(truncate, "truncate")
+  tc <- .as_cap(t.cap)
   if (n == 0L) return(integer(0))
   rc <- .recycle_lkd(NULL, mu, phi, beta, b, pi, truncate, n)
   if (rc$m == 0L) return(.na_draws(n))
-  tc <- if (is.null(t.cap)) -1L else as.integer(t.cap)
   rzilkd_cpp(n, rc$mu, rc$phi, rc$beta, rc$pi,
-             truncate = isTRUE(truncate), t_cap = tc,
+             truncate = truncate, t_cap = tc,
              n_threads = as.integer(n.threads))
 }
