@@ -155,8 +155,11 @@
 #'   \eqn{P(Y \le q)}{P(Y <= q)}, otherwise \eqn{P(Y > q)}{P(Y > q)}.
 #' @param method Sampling algorithm: `"auto"` (default), `"inversion"` or
 #'   `"alias"`.
-#' @param n.threads Single integer, the number of OpenMP threads. Threads are
-#'   used only for long inputs and when OpenMP is available.
+#' @param n.threads Single integer, the number of OpenMP threads; values below 1
+#'   mean one thread, and `NA` or a fraction is an error. At most as many threads
+#'   are used as there are processors available, or as `OMP_THREAD_LIMIT` allows if
+#'   that is less. Threads are used only for long inputs and when OpenMP is
+#'   available.
 #'
 #' @return
 #' `dqpd2`, `pqpd2` and `qqpd2` return a numeric vector whose length is the
@@ -408,7 +411,7 @@ dqpd2 <- function(x, size, prob, s = 0, r = 0, log = FALSE, n.threads = 1L) {
   rc <- .recycle_qpd2(x, size, prob, s, r)
   if (rc$m == 0L) return(numeric(0))
   dqpd2_cpp(rc$a, rc$size, rc$prob, rc$s, rc$r,
-            log_p = .as_flag(log, "log"), n_threads = as.integer(n.threads))
+            log_p = .as_flag(log, "log"), n_threads = .as_threads(n.threads))
 }
 
 #' @rdname qpd2
@@ -419,7 +422,7 @@ pqpd2 <- function(q, size, prob, s = 0, r = 0, lower.tail = TRUE, log.p = FALSE,
   if (rc$m == 0L) return(numeric(0))
   pqpd2_cpp(rc$a, rc$size, rc$prob, rc$s, rc$r,
             lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
-            n_threads = as.integer(n.threads))
+            n_threads = .as_threads(n.threads))
 }
 
 #' @rdname qpd2
@@ -430,7 +433,7 @@ qqpd2 <- function(p, size, prob, s = 0, r = 0, lower.tail = TRUE, log.p = FALSE,
   if (rc$m == 0L) return(numeric(0))
   qqpd2_cpp(rc$a, rc$size, rc$prob, rc$s, rc$r,
             lower_tail = .as_flag(lower.tail, "lower.tail"), log_p = .as_flag(log.p, "log.p"),
-            n_threads = as.integer(n.threads))
+            n_threads = .as_threads(n.threads))
 }
 
 #' @rdname qpd2
@@ -444,7 +447,7 @@ rqpd2 <- function(n, size, prob, s = 0, r = 0,
   method <- match.arg(method)
   mcode <- switch(method, auto = 0L, inversion = 1L, alias = 2L)
   rqpd2_cpp(n, .int_size(size), as.double(prob), as.double(s), as.double(r),
-            method_code = mcode, n_threads = as.integer(n.threads))
+            method_code = mcode, n_threads = .as_threads(n.threads))
 }
 
 #' @rdname qbd2

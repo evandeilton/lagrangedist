@@ -86,8 +86,11 @@ distribution is used.}
 \code{.Machine$integer.max}, or \code{NULL} for none; other values are an error. It
 has an effect only when the argument \code{truncate} is \code{TRUE}.}
 
-\item{n.threads}{Single integer, the number of OpenMP threads. Threads are
-used only for long inputs and when OpenMP is available.}
+\item{n.threads}{Single integer, the number of OpenMP threads; values below 1
+mean one thread, and \code{NA} or a fraction is an error. At most as many threads
+are used as there are processors available, or as \code{OMP_THREAD_LIMIT} allows if
+that is less. Threads are used only for long inputs and when OpenMP is
+available.}
 
 \item{lower.tail}{Logical; if \code{TRUE} (default), probabilities are
 \eqn{P(Y \le q)}{P(Y <= q)}, otherwise \eqn{P(Y > q)}{P(Y > q)}.}

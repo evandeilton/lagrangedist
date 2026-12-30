@@ -1,6 +1,7 @@
 // [[Rcpp::depends(RcppArmadillo)]]
 #include <RcppArmadillo.h>
 #include <lagrangedist.h>
+#include <algorithm>
 #include <array>
 #include <map>
 #include <numeric>
@@ -13,6 +14,16 @@
 
 using namespace Rcpp;
 using namespace lagrangedist;
+
+// Threads of a parallel region: at least one, at most the processors and the thread limit reported by OpenMP
+static inline int team_size(int n_threads) {
+  #ifdef _OPENMP
+  return std::max(1, std::min({n_threads, omp_get_num_procs(), omp_get_thread_limit()}));
+  #else
+  (void) n_threads;
+  return 1;
+  #endif
+}
 
 // Helper to draw a master 64-bit seed from R's RNG (always called on master thread!)
 static inline uint64_t draw_master_seed() {
@@ -77,7 +88,7 @@ NumericVector dqpd2_cpp(const NumericVector& x,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel for schedule(static) num_threads(team_size(n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
   #endif
   for (R_xlen_t i = 0; i < m; ++i) {
     if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
@@ -149,7 +160,7 @@ NumericVector pqpd2_cpp(const NumericVector& q,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_domain_flag,nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:nan_domain_flag,nan_flag) if(n_threads > 1 && m > 256)
   #endif
   {
   qpd2::LawCache cache;
@@ -199,7 +210,7 @@ NumericVector qqpd2_cpp(const NumericVector& p,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
   #endif
   {
   qpd2::LawCache cache;
@@ -286,7 +297,7 @@ IntegerVector rqpd2_cpp(int n_draws,
         continue;
       }
       #ifdef _OPENMP
-      #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) if(n_threads > 1 && m > 2048)
+      #pragma omp parallel for schedule(static) num_threads(team_size(n_threads)) if(n_threads > 1 && m > 2048)
       #endif
       for (int k = 0; k < m; ++k) pout[idx[k]] = tbl.draw(pu1[idx[k]], pu2[idx[k]]);
     }
@@ -307,7 +318,7 @@ IntegerVector rqpd2_cpp(int n_draws,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
+  #pragma omp parallel for schedule(static) num_threads(team_size(n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
   #endif
   for (int i = 0; i < n_draws; ++i) {
     if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
@@ -428,7 +439,7 @@ NumericVector dlkd_cpp(const NumericVector& x,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:non_int_flag,nan_domain_flag,nan_flag) if(n_threads > 1 && m > 512)
   #endif
   {
   lkd::LawCache cache(truncate, t_cap);
@@ -497,7 +508,7 @@ NumericVector plkd_cpp(const NumericVector& q,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
   #endif
   {
   lkd::LawCache cache(truncate, t_cap);
@@ -545,7 +556,7 @@ NumericVector qlkd_cpp(const NumericVector& p,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
   #endif
   {
   lkd::LawCache cache(truncate, t_cap);
@@ -595,7 +606,7 @@ IntegerVector rlkd_cpp(int n_draws,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
+  #pragma omp parallel for schedule(static) num_threads(team_size(n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
   #endif
   for (int i = 0; i < n_draws; ++i) {
     if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
@@ -656,7 +667,7 @@ NumericVector dzilkd_cpp(const NumericVector& x,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:non_int_flag,nan_flag,range_flag) if(n_threads > 1 && m > 512)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:non_int_flag,nan_flag,range_flag) if(n_threads > 1 && m > 512)
   #endif
   {
   lkd::LawCache cache(truncate, t_cap);
@@ -715,7 +726,7 @@ NumericVector pzilkd_cpp(const NumericVector& q,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
   #endif
   {
   lkd::LawCache cache(truncate, t_cap);
@@ -757,7 +768,7 @@ NumericVector qzilkd_cpp(const NumericVector& p,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel num_threads(std::max(1, n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
+  #pragma omp parallel num_threads(team_size(n_threads)) reduction(|:nan_flag) if(n_threads > 1 && m > 256)
   #endif
   {
   lkd::LawCache cache(truncate, t_cap);
@@ -805,7 +816,7 @@ IntegerVector rzilkd_cpp(int n_draws,
 
   const detail::InterruptScope scope;
   #ifdef _OPENMP
-  #pragma omp parallel for schedule(static) num_threads(std::max(1, n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
+  #pragma omp parallel for schedule(static) num_threads(team_size(n_threads)) reduction(|:na_flag) if(n_threads > 1 && n_draws > 512)
   #endif
   for (int i = 0; i < n_draws; ++i) {
     if (detail::interrupted(8)) continue; // finish() raises the interrupt after the loop
@@ -906,6 +917,12 @@ NumericVector random_math_test_cpp(int kind, const NumericVector& x, double lam 
       : (kind == 2) ? detail::log1p_remainder(x[i]) : detail::poisson_pmf_arith(x[i], lam);
   }
   return out;
+}
+
+// Number of threads used when n_threads are requested
+// [[Rcpp::export(rng = false)]]
+int team_size_test_cpp(int n_threads) {
+  return team_size(n_threads);
 }
 
 // Constants of the Poisson rejection sampler at the mean lam

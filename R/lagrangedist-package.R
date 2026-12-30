@@ -82,10 +82,6 @@
 #' at least one trial, and a derivative above the largest double, as for
 #' \eqn{p}{p} near 1e-310, is infinite.
 #'
-#' @section Limitations:
-#' `n.threads` is passed to OpenMP without an upper limit. It should not exceed
-#' the number of processor cores: a value of many thousands can end the R session.
-#'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
 #' \enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}

@@ -293,3 +293,57 @@ test_that("truncate and t.cap are checked also when the result has length zero",
   }
   for (f in list(rlkd, rzilkd)) expect_error(f(3, numeric(0), 2, t.cap = -5), "'t.cap' must be NULL")
 })
+
+# Calls of all functions with threads, as functions of n.threads
+thread_calls <- list(
+  dlkd = function(...) dlkd(rep(0:9, 60), 3, 2, ...),
+  plkd = function(...) plkd(rep(0:9, 60), 3, 2, ...),
+  qlkd = function(...) qlkd(rep(1:9 / 10, 60), 3, 2, ...),
+  rlkd = function(...) { set.seed(1); rlkd(600, 3, 2, ...) },
+  dzilkd = function(...) dzilkd(rep(0:9, 60), 3, 2, pi = 0.2, ...),
+  pzilkd = function(...) pzilkd(rep(0:9, 60), 3, 2, pi = 0.2, ...),
+  qzilkd = function(...) qzilkd(rep(1:9 / 10, 60), 3, 2, pi = 0.2, ...),
+  rzilkd = function(...) { set.seed(1); rzilkd(600, 3, 2, pi = 0.2, ...) },
+  dqpd2 = function(...) dqpd2(rep(0:9, 60), 9, 0.3, 0.01, 0.02, ...),
+  pqpd2 = function(...) pqpd2(rep(0:9, 60), 9, 0.3, 0.01, 0.02, ...),
+  qqpd2 = function(...) qqpd2(rep(1:9 / 10, 60), 9, 0.3, 0.01, 0.02, ...),
+  rqpd2 = function(...) { set.seed(1); rqpd2(600, 9, 0.3, 0.01, 0.02, method = "inversion", ...) },
+  rqpd2_alias = function(...) { set.seed(1); rqpd2(3000, 9, 0.3, 0.01, 0.02, method = "alias", ...) },
+  dqbd2 = function(...) dqbd2(rep(0:9, 60), 9, 0.3, 0.01, ...),
+  pqbd2 = function(...) pqbd2(rep(0:9, 60), 9, 0.3, 0.01, ...),
+  qqbd2 = function(...) qqbd2(rep(1:9 / 10, 60), 9, 0.3, 0.01, ...),
+  rqbd2 = function(...) { set.seed(1); rqbd2(600, 9, 0.3, 0.01, method = "inversion", ...) }
+)
+
+test_that("n.threads is a single integer, and values below 1 mean one thread", {
+  for (f in names(thread_calls)) {
+    g <- thread_calls[[f]]
+    ref <- g()
+    for (v in list(1, 2L, 2, "2", TRUE, 0, -5L, -Inf, FALSE)) {
+      expect_silent(z <- g(n.threads = v))
+      expect_identical(z, ref, info = f)
+    }
+    for (v in list(NA, NA_integer_, NaN, 0.5, -0.5, 2.7, c(1, 2), integer(0), NULL, "a")) {
+      expect_error(g(n.threads = v), "'n.threads' must be a single integer", info = f)
+    }
+  }
+})
+
+test_that("Whole values below 1 are passed on as one thread", {
+  for (v in list(0, -1L, -1e10, -Inf, FALSE)) expect_identical(.as_threads(v), 1L)
+})
+
+test_that("The number of threads is limited to the processors available", {
+  most <- team_size_test_cpp(.Machine$integer.max)
+  expect_gte(most, 1L)
+  for (n in c(1L, 2L, 3L, 1000L, 100000L)) expect_identical(team_size_test_cpp(n), min(n, most))
+})
+
+test_that("Results with more threads than processors are those of one thread", {
+  skip_on_cran() # uses every processor
+  for (f in names(thread_calls)) {
+    g <- thread_calls[[f]]
+    ref <- g()
+    for (n in c(100000, .Machine$integer.max, 1e10, Inf)) expect_identical(g(n.threads = n), ref, info = f)
+  }
+})

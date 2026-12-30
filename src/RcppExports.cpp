@@ -329,6 +329,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// team_size_test_cpp
+int team_size_test_cpp(int n_threads);
+RcppExport SEXP _lagrangedist_team_size_test_cpp(SEXP n_threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type n_threads(n_threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(team_size_test_cpp(n_threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // poisson_hat_test_cpp
 NumericVector poisson_hat_test_cpp(double lam);
 RcppExport SEXP _lagrangedist_poisson_hat_test_cpp(SEXP lamSEXP) {
@@ -404,6 +414,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lagrangedist_lkd_deriv_test_cpp", (DL_FUNC) &_lagrangedist_lkd_deriv_test_cpp, 6},
     {"_lagrangedist_random_variate_test_cpp", (DL_FUNC) &_lagrangedist_random_variate_test_cpp, 4},
     {"_lagrangedist_random_math_test_cpp", (DL_FUNC) &_lagrangedist_random_math_test_cpp, 3},
+    {"_lagrangedist_team_size_test_cpp", (DL_FUNC) &_lagrangedist_team_size_test_cpp, 1},
     {"_lagrangedist_poisson_hat_test_cpp", (DL_FUNC) &_lagrangedist_poisson_hat_test_cpp, 1},
     {"_lagrangedist_alias_table_test_cpp", (DL_FUNC) &_lagrangedist_alias_table_test_cpp, 4},
     {"_lagrangedist_lkd_real_deriv_test_cpp", (DL_FUNC) &_lagrangedist_lkd_real_deriv_test_cpp, 4},

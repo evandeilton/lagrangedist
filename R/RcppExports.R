@@ -77,6 +77,10 @@ random_math_test_cpp <- function(kind, x, lam = 10.0) {
     .Call(`_lagrangedist_random_math_test_cpp`, kind, x, lam)
 }
 
+team_size_test_cpp <- function(n_threads) {
+    .Call(`_lagrangedist_team_size_test_cpp`, n_threads)
+}
+
 poisson_hat_test_cpp <- function(lam) {
     .Call(`_lagrangedist_poisson_hat_test_cpp`, lam)
 }

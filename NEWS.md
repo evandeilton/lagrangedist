@@ -3,6 +3,9 @@
 * A call whose warning is caught with `tryCatch()`, or turned into an error by
   `options(warn = 2)`, releases its memory. After such a warning in a sampler,
   `.Random.seed` includes the numbers already used.
+* `n.threads` must be a single integer: `NA`, fractions and vectors are an error, and
+  values below 1 mean one thread. At most as many threads are used as there are
+  processors available, so that a very large value does not end the session.
 
 # lagrangedist 0.1.1
 
