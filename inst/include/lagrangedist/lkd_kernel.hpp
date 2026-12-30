@@ -690,6 +690,7 @@ public:
   }
 
 private:
+  friend class ScoreSum; // uses the bounds for P
   const Kernel& k_;
   double k0;
   int jmax;

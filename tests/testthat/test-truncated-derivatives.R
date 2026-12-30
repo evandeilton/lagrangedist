@@ -284,3 +284,53 @@ test_that("the support end at phi = 1 is found where beta^2 leaves the range of 
   # Ends in rational arithmetic, rounded up to a double; the second beta is the double nearest to 1e-280
   expect_identical(lkd_support_end(0x1.3534322c39bc1p-39, 1, 0x1.34775dd133937p-781), 0x1.009cb64337630p+743)
 })
+
+test_that("derivatives are accurate over supports of millions of counts", {
+  # Log-probability, score and Hessian in 60-digit arithmetic: end terms, and Euler-Maclaurin sums between them
+  x <- matrix(c(
+    3, 0x1.4p+2, 0x1.86a0e795fp+16, -0x1.86ap+16,
+      -0x1.60158b8949f72p+3, 0x1.99651a600e907p-3, -0x1.4f795de6c13c6p-18,
+      0x1.4f4ad4f548439p-18, -0x1.47ae148c0eef5p-5,
+      0x1.133bc803c6502p-31, -0x1.b888128aacd0bp-32, 0x1.b7aa2221e7150p-35,
+      0x1.20b4421b506bdp-48, 0x1.b736e6354b7c1p-35,
+    1, 0x1.8p-1, 0x1.312d01fb3b4cp+23, -0x1.312dp+23,
+      -0x1.067e12276fd90p+4, 0x1.55553a4aa9f68p+0, -0x1.ad7f3239816a1p-25,
+      0x1.ad7edbaf08f6bp-25, -0x1.c71c71c71c71cp+0,
+      0x1.6af27ca2f163dp-44, -0x1.3de94a9d11485p-44, 0x1.6849c201f3d25p-48,
+      -0x1.0aaeec8735fafp-70, 0x1.68493589d8438p-48,
+    40, 0x1.9p+3, 0x1.ep+26, -0x1.ffffffcp+26,
+      -0x1.3d88a14fff704p+4, 0x1.47adf69bccf94p-4, -0x1.111147d4b64b8p-28,
+      0x1.ffff37c0de123p-29, -0x1.a36e2eb1c439bp-8,
+      0x1.fdce2691d5da0p-52, -0x1.9bd7f423e43d2p-52, 0x1.2345bf291a864p-55,
+      -0x1.7985f520e6890p-75, 0x1.fffe502a50cd1p-56,
+    2, 0x1.2cp+8, 0x1p+18, 0x1.ffffep-1,
+      -0x1.0554086d927bep+3, 0x1.b1afba739ba7dp-9, -0x1.fc398848cb769p-20,
+      -0x1.fcd602cceace6p+18, -0x1.74d3bef1da079p-17,
+      0x1.9f212d2bc5acep-35, 0x1.594bbd067f8f4p+3, 0x1.fa7f0d7292271p-38,
+      -0x1.8a6a318962663p-8, -0x1.fe2aa6b471a7ap+38,
+    2, 0x1.4p+1, 0x1.ff8p+23, 0x1.fffffep-1,
+      -0x1.0697273c38397p+4, 0x1.99995b06fd837p-2, -0x1.0040082fb86b5p-25,
+      -0x1.ffff794605e52p+22, -0x1.47ae147ae14fbp-3,
+      0x1.f512254ae19d4p-46, 0x1.b48ce36a70990p+2, 0x1.0080244ea7cabp-49,
+      -0x1.b4fa21f2ed545p-24, -0x1.fffff02dad92fp+46
+  ), ncol = 14, byrow = TRUE)
+  for (i in seq_len(nrow(x))) {
+    d <- deriv(x[i, 1], x[i, 2], x[i, 3], x[i, 4])
+    expect_true(d$valid)
+    expect_lt(max(abs(c(d$ll, d$grad, d$hess[c(1, 2, 3, 5, 6, 9)]) / x[i, -(1:4)] - 1)), 2e-12)
+  }
+  # The counts with some mass exceed the range in which doubles hold every count
+  d <- deriv(3, 5, 1e15, -1e15)
+  expect_false(d$valid)
+  expect_identical(d$ll, NaN)
+})
+
+test_that("derivatives are not valid when counts above the int range matter and cannot be added in blocks", {
+  # No blocks at beta = 0, blocks refused next to it, and more than the largest number of blocks
+  x <- rbind(c(2147463000, 2147463000, 0.9, 0), c(2147432586, 2147470356, 0.32, -0.001), c(0, 3e9, 3.6, -3))
+  for (i in seq_len(nrow(x))) {
+    d <- deriv(x[i, 1], x[i, 2], x[i, 3], x[i, 4])
+    expect_false(d$valid)
+    expect_identical(d$ll, NaN)
+  }
+})

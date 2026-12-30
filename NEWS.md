@@ -22,6 +22,9 @@
 * With `truncate = FALSE` and `phi` below its minimum, each tail of `plkd()` and
   `pzilkd()` is the sum of the probabilities on its side, at most 1, so that the upper
   tail is monotone in `q`. Upper quantiles of `qlkd()` and `qzilkd()` follow it.
+* In the C++ interface, `eval_trunc_orth()` adds long supports in blocks with an error
+  bound: with `phi` next to its minimum, an evaluation at `beta = -1e6` takes about 0.02
+  seconds instead of half a minute, and the result is valid down to `beta` near -1e13.
 
 # lagrangedist 0.1.1
 
