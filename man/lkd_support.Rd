@@ -73,7 +73,7 @@ lkd_support_end(mu = 3, phi = 0.7, beta = 0.3)
 }
 \references{
 Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
-Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+\enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 }
 \seealso{
 \code{\link[=dlkd]{dlkd()}} for the distribution.

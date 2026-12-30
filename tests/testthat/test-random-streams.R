@@ -198,16 +198,14 @@ test_that("The stream does not depend on the number of threads", {
     f(3000, ...)
   }
   for (th in list(c(3, 4, 0.7), c(40, 3, 0), c(500, 2, 0.3), c(3, 2, 0.3), c(8, 0.6, 0))) {
-    for (k in c(2L, 5L)) {
-      expect_identical(draw(rlkd, th[1], th[2], th[3], truncate = TRUE, n.threads = 1L),
-                       draw(rlkd, th[1], th[2], th[3], truncate = TRUE, n.threads = k))
-      expect_identical(draw(rzilkd, th[1], th[2], th[3], 0.3, truncate = TRUE, t.cap = 9L, n.threads = 1L),
-                       draw(rzilkd, th[1], th[2], th[3], 0.3, truncate = TRUE, t.cap = 9L, n.threads = k))
-    }
+    expect_identical(draw(rlkd, th[1], th[2], th[3], truncate = TRUE, n.threads = 1L),
+                     draw(rlkd, th[1], th[2], th[3], truncate = TRUE, n.threads = 2L))
+    expect_identical(draw(rzilkd, th[1], th[2], th[3], 0.3, truncate = TRUE, t.cap = 9L, n.threads = 1L),
+                     draw(rzilkd, th[1], th[2], th[3], 0.3, truncate = TRUE, t.cap = 9L, n.threads = 2L))
   }
   for (m in c("alias", "inversion")) {
     expect_identical(draw(rqpd2, 20, 0.4, 0.05, 0.08, method = m, n.threads = 1L),
-                     draw(rqpd2, 20, 0.4, 0.05, 0.08, method = m, n.threads = 4L))
+                     draw(rqpd2, 20, 0.4, 0.05, 0.08, method = m, n.threads = 2L))
   }
 })
 

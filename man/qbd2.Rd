@@ -165,7 +165,7 @@ c(qbd2 = -fit$value,
 }
 \references{
 Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
-Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+\enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 }
 \seealso{
 \code{\link[=dqpd2]{dqpd2()}} for the two-parameter dispersion family; \code{\link[=dbinom]{dbinom()}}.

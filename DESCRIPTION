@@ -1,9 +1,9 @@
 Package: lagrangedist
 Title: Lagrangian and Quasi-Probability Discrete Distributions
-Version: 0.1.0
+Version: 0.1.1
 Authors@R: c(person(given = "José Evandeilton",
                     family = "Lopes",
-                    role = c("aut", "cre"),
+                    role = c("aut", "cre", "cph"),
                     email = "evandeilton@gmail.com",
                     comment = c(ORCID = "0009-0007-5887-4084")))
 Description: Density, distribution, quantile and random generation
@@ -19,6 +19,7 @@ BugReports: https://github.com/evandeilton/lagrangedist/issues
 Encoding: UTF-8
 Language: en-US
 Roxygen: list(markdown = TRUE)
+SystemRequirements: C++17
 Depends:
     R (>= 4.0.0)
 Imports:
@@ -27,9 +28,12 @@ LinkingTo:
     Rcpp,
     RcppArmadillo
 Suggests:
+    knitr,
     MASS,
     numDeriv,
+    rmarkdown,
     testthat (>= 3.1.5)
+VignetteBuilder: knitr
 Config/testthat/edition: 3
 NeedsCompilation: yes
 Config/roxygen2/version: 8.1.0

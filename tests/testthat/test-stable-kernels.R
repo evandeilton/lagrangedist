@@ -86,6 +86,7 @@ test_that("the support end is found in few steps when mu and beta are subnormal"
   })
   expect_lt(rel_error(a, -2^-1019), 1e-10)
   expect_lt(rel_error(b, -0x1.0b2969022dc13p-1016), 1e-10)
+  skip_on_cran() # wall time depends on the machine
   expect_lt(t, 1)
 })
 

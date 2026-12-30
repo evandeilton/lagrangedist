@@ -12,7 +12,7 @@
 #error "lagrangedist needs IEEE arithmetic: compile without -ffast-math"
 #endif
 // With extended intermediates (x87, FLT_EVAL_METHOD 2) or an indeterminate method, two_sum is not
-// error-free: signs of the support test and the last digits of near-cancelling sums would be wrong.
+// error-free: signs of the support test and the last digits of near-canceling sums would be wrong.
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0 && FLT_EVAL_METHOD != 1
 #error "lagrangedist needs double evaluation: compile with SSE2 arithmetic (-msse2 -mfpmath=sse)"
 #endif

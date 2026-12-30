@@ -100,7 +100,9 @@
 #' and the maximum was 2.7e-15. The points include factors within a few rounding units
 #' of the boundary of the parameter space, \eqn{A}{A}, \eqn{A_1}{A1} or \eqn{A_2}{A2}
 #' close to 0 or small relative to \eqn{r}{r}, and `size * s` and `r` of opposite signs
-#' that cancel. Membership of
+#' that cancel. The exception is \eqn{y = 0}{y = 0} or \eqn{y = n}{y = n} with
+#' \eqn{P(y) > 0.9}{P(y) > 0.9} and \eqn{r \ne 0}{r != 0}, where `size - 1` logarithms are added and the
+#' error grows with `size`, to about 1e-14 at 1e4 and 1e-12 at 1e6. Membership of
 #' the parameter space is decided by the exact sign of each factor.
 #'
 #' *Tail sums and quantiles.* `pqpd2` adds the probabilities of the side whose
@@ -112,6 +114,8 @@
 #' `lower.tail` and `log.p`; it is monotone in `p`. As in base R, `pqpd2` uses
 #' `floor(q + 1e-7)`, so that a value just below an integer, such as
 #' `2.9999999999`, is treated as that integer. The cost is proportional to `size`.
+#' `qqpd2`, and `pqpd2` when a call uses the same parameters more than once,
+#' tabulate the whole support, which can take half a minute for `size = 1e8`.
 #'
 #' @section Random generation:
 #' `rqpd2` uses uniform numbers from the R random number generator, so results
@@ -126,7 +130,8 @@
 #' Famoye, 2006, pp. 317-318) with one uniform number per draw.
 #' `method = "alias"` builds one table of Walker (1977) for each distinct set of
 #' `size`, `prob`, `s` and `r` and uses two uniform numbers per draw; it is
-#' efficient when each set is used for many draws. A table has `size + 1` entries;
+#' efficient when each set is used for many draws. A table has `size + 1` entries,
+#' so its memory is proportional to `size`;
 #' for `size = .Machine$integer.max` it cannot be indexed, and the draws of a law
 #' that is not a point mass are `NA`, with a warning. `method = "auto"` selects
 #' the alias method for scalar parameters, `n >= 100` and a smaller `size`, and
@@ -171,7 +176,7 @@
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
-#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#' \enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 #'
 #' Consul, P. C. and Mittal, S. P. (1975). A new urn model with predetermined
 #' strategy. *Biometrische Zeitschrift*, 17(2), 67-75.
@@ -316,7 +321,7 @@ NULL
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
-#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#' \enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 #'
 #' @seealso [dqpd2()] for the two-parameter dispersion family; [dbinom()].
 #' @family discrete distribution families

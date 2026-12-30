@@ -186,7 +186,7 @@ if (requireNamespace("MASS", quietly = TRUE)) {
 }
 \references{
 Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
-Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+\enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 
 Lambert, D. (1992). Zero-inflated Poisson regression, with an application to
 defects in manufacturing. \emph{Technometrics}, 34(1), 1-14.

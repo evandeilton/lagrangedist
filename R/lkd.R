@@ -201,6 +201,11 @@
 #' limit. Long computations can be interrupted. `rlkd` returns integers, and `NA`
 #' with a warning for a draw of `.Machine$integer.max` or more.
 #'
+#' With `truncate = FALSE` and \eqn{\phi < \phi_{\min}(\beta)}{phi < phi_min(beta)},
+#' where a warning is given, the upper tail values of `plkd` need not be monotone in
+#' `q`. For \eqn{|\beta|}{|beta|} above 1e100 with a finite support, `qlkd` and `rlkd`
+#' can take about a second per value.
+#'
 #' @section Random generation:
 #' `rlkd` draws one 64-bit seed from the R random number generator and gives
 #' each observation its own C++ `std::mt19937_64` stream. Results are
@@ -279,7 +284,7 @@
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
-#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#' \enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 #'
 #' Consul, P. C. and Famoye, F. (1996). Lagrangean Katz family of
 #' distributions. *Communications in Statistics - Theory and Methods*, 25(2),
@@ -421,7 +426,7 @@ NULL
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
-#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#' \enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 #'
 #' Lambert, D. (1992). Zero-inflated Poisson regression, with an application to
 #' defects in manufacturing. *Technometrics*, 34(1), 1-14.
@@ -518,7 +523,7 @@ NULL
 #'
 #' @references
 #' Consul, P. C. and Famoye, F. (2006). *Lagrangian Probability Distributions*.
-#' Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+#' \enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 #'
 #' @seealso [dlkd()] for the distribution.
 #' @family discrete distribution families

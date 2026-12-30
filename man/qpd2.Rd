@@ -200,7 +200,9 @@ smallest positive double and \code{s} and \code{r} over the whole range of doubl
 and the maximum was 2.7e-15. The points include factors within a few rounding units
 of the boundary of the parameter space, \eqn{A}{A}, \eqn{A_1}{A1} or \eqn{A_2}{A2}
 close to 0 or small relative to \eqn{r}{r}, and \code{size * s} and \code{r} of opposite signs
-that cancel. Membership of
+that cancel. The exception is \eqn{y = 0}{y = 0} or \eqn{y = n}{y = n} with
+\eqn{P(y) > 0.9}{P(y) > 0.9} and \eqn{r \ne 0}{r != 0}, where \code{size - 1} logarithms are added and the
+error grows with \code{size}, to about 1e-14 at 1e4 and 1e-12 at 1e6. Membership of
 the parameter space is decided by the exact sign of each factor.
 
 \emph{Tail sums and quantiles.} \code{pqpd2} adds the probabilities of the side whose
@@ -212,6 +214,8 @@ obtained as \code{1 - F(q)}. \code{qqpd2} returns the smallest integer \eqn{y}{y
 \code{lower.tail} and \code{log.p}; it is monotone in \code{p}. As in base R, \code{pqpd2} uses
 \code{floor(q + 1e-7)}, so that a value just below an integer, such as
 \code{2.9999999999}, is treated as that integer. The cost is proportional to \code{size}.
+\code{qqpd2}, and \code{pqpd2} when a call uses the same parameters more than once,
+tabulate the whole support, which can take half a minute for \code{size = 1e8}.
 }
 
 \section{Random generation}{
@@ -228,7 +232,8 @@ by the alias method.
 Famoye, 2006, pp. 317-318) with one uniform number per draw.
 \code{method = "alias"} builds one table of Walker (1977) for each distinct set of
 \code{size}, \code{prob}, \code{s} and \code{r} and uses two uniform numbers per draw; it is
-efficient when each set is used for many draws. A table has \code{size + 1} entries;
+efficient when each set is used for many draws. A table has \code{size + 1} entries,
+so its memory is proportional to \code{size};
 for \code{size = .Machine$integer.max} it cannot be indexed, and the draws of a law
 that is not a point mass are \code{NA}, with a warning. \code{method = "auto"} selects
 the alias method for scalar parameters, \code{n >= 100} and a smaller \code{size}, and
@@ -292,7 +297,7 @@ if (requireNamespace("MASS", quietly = TRUE)) {
 }
 \references{
 Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}.
-Birkhauser, Boston. \doi{10.1007/0-8176-4477-6}
+\enc{Birkhäuser}{Birkhauser}, Boston. \doi{10.1007/0-8176-4477-6}
 
 Consul, P. C. and Mittal, S. P. (1975). A new urn model with predetermined
 strategy. \emph{Biometrische Zeitschrift}, 17(2), 67-75.
