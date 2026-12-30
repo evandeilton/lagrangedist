@@ -336,21 +336,22 @@ inline FactorSums factor_sums(double B, double r, int m, int order) noexcept {
   return s;
 }
 
-// The sums for the factors f - p1 minus those for f, divided by p1 > 0, with f = B + i |r|, B2 = B - p1 > 0 and the
+// The sums for the factors f - p1 minus those for f, divided by 2 p1 > 0, with f = B + i |r|, B2 = B - p1 > 0 and the
 // indices of factor_sums: 1/(f - p1) - 1/f = p1 / {f (f - p1)}, so that every sum has terms of one sign. The blocks
 // are those of end_sum: the terms are integrals over 0 < u < p1 with the pole i = -(B - u)/|r| of order at most 3.
+// Terms above the largest double need p1 near 1/2 or more; the factor 2 keeps them finite if the derivative is.
 inline FactorSums paired_sums(double B2, double B, double r, int m, int order) noexcept {
   FactorSums s;
   const double h = std::fabs(r), dN = static_cast<double>(m - 1), z = B2 / h; // z = Inf for r = 0
   const auto add = [&](double i, double weight) {
     const double j = (r >= 0.0) ? i + 1.0 : dN - i;
-    const double u = 1.0 / std::fma(i, h, B2), v = 1.0 / std::fma(i, h, B);
-    s.s10 += weight * (u * v);
-    s.s11 += weight * (j * u * v);
+    const double u = 1.0 / std::fma(i, h, B2), v = 1.0 / std::fma(i, h, B), w = 0.5 * v;
+    s.s10 += weight * (u * w);
+    s.s11 += weight * (j * u * w);
     if (order < 2) return;
-    s.s20 += weight * (u * v) * (u + v);
-    s.s21 += weight * (j * u * v) * (u + v);
-    s.s22 += weight * (j * u * v) * (j * u + j * v);
+    s.s20 += weight * (u * w) * (u + v);
+    s.s21 += weight * (j * u * w) * (u + v);
+    s.s22 += weight * (j * u * w) * (j * u + j * v);
   };
   for (int i = 0; i < m - 1;) {
     const double len = std::min(dN - i, i + z - 0.5);
@@ -426,15 +427,15 @@ inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
     };
     if (!add(pd, y, dy, 1.0, 1.0) || !add(qd, n - y, z, -1.0, 1.0) || !add(one, n, dn, 0.0, -1.0)) return out;
     if (ends && n >= 2) {
-      const double j = (r >= 0.0) ? 1.0 : dn - 1.0, p1 = (y == 0) ? p : q;
+      const double j = (r >= 0.0) ? 1.0 : dn - 1.0, p2 = 2.0 * ((y == 0) ? p : q);
       const FactorSums f = paired_sums(exact_factor((y == 0) ? qd : pd, dn, s, j, r), exact_factor(one, dn, s, j, r),
                                        r, n, order);
-      ds = p1 * dn * f.s10;
-      dr = p1 * f.s11;
+      ds = p2 * dn * f.s10;
+      dr = p2 * f.s11;
       if (order >= 2) {
-        dss = -p1 * dn * dn * f.s20;
-        dsr = -p1 * dn * f.s21;
-        drr = -p1 * f.s22;
+        dss = -p2 * dn * dn * f.s20;
+        dsr = -p2 * dn * f.s21;
+        drr = -p2 * f.s22;
       }
     }
   }

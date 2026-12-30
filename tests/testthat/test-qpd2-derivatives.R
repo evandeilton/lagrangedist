@@ -68,3 +68,11 @@ test_that("the QPD-II derivatives in s and r keep their accuracy where P(0) or P
     expect_lt(max(abs(c(d$grad[2:3], d$hess[c(5, 8, 9)]) - ref) / abs(ref)), 1e-13)
   }
 })
+
+test_that("the QPD-II derivatives at 0 and size are finite up to the largest double", {
+  # With size = 2, prob = 1/2 and s = -1/4 the derivatives are 1/r in r and -1/r^2 twice in r
+  for (y in c(0L, 2L)) {
+    expect_equal(f(y, 2L, 0.5, -0.25, 8e-309)$grad[3] / 1.25e308, 1, tolerance = 1e-14)
+    expect_equal(f(y, 2L, 0.5, -0.25, 8e-155)$hess[9] / -1.5625e308, 1, tolerance = 1e-14)
+  }
+})
