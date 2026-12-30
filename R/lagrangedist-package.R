@@ -70,11 +70,10 @@
 #' real number of at least 10, where the log mass is continued through the gamma
 #' function, as needed by quadrature rules over long supports.
 #'
-#' The derivatives of `eval_trunc_orth` are sums over the support. Those in
-#' \eqn{\mu}{mu} lose accuracy as \eqn{\phi/\phi_{\min}}{phi/phi_min} decreases. The
-#' largest relative error measured for the second derivative in
-#' \eqn{(\mu, \phi)}{(mu, phi)} was about 1e-11 at a ratio of 1e-6 and 1e-7 at 1e-10,
-#' and for the gradient in \eqn{\mu}{mu} about 1e-11 at 1e-10. For
+#' The derivatives of `eval_trunc_orth` are sums over the support. For 4,427
+#' parameter sets with \eqn{\phi/\phi_{\min}}{phi/phi_min} from 1e-20 to 1 and
+#' supports of up to 1,100 counts, the largest error of a derivative was 4e-12 times
+#' the larger of one and its absolute value. For
 #' \eqn{\phi}{phi} next to \eqn{\phi_{\min}}{phi_min}, an evaluation takes about half a
 #' minute at \eqn{\beta}{beta} near -1e6, and for smaller \eqn{\beta}{beta} the
 #' result can be not valid, because the number of terms is limited.
