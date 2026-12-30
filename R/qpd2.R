@@ -100,9 +100,12 @@
 #' and the maximum was 2.7e-15. The points include factors within a few rounding units
 #' of the boundary of the parameter space, \eqn{A}{A}, \eqn{A_1}{A1} or \eqn{A_2}{A2}
 #' close to 0 or small relative to \eqn{r}{r}, and `size * s` and `r` of opposite signs
-#' that cancel. The exception is \eqn{y = 0}{y = 0} or \eqn{y = n}{y = n} with
-#' \eqn{P(y) > 0.9}{P(y) > 0.9} and \eqn{r \ne 0}{r != 0}, where `size - 1` logarithms are added and the
-#' error grows with `size`, to about 1e-14 at 1e4 and 1e-12 at 1e6. Membership of
+#' that cancel. On 12,500 points with `size` between 1e4 and 2.1e9 the maximum was 3.4e-15.
+#' For \eqn{P(y) > 0.9}{P(y) > 0.9} at \eqn{y = 0}{y = 0} or \eqn{y = n}{y = n} and
+#' \eqn{r \ne 0}{r != 0}, the logarithms of the factors are added, long stretches of them by
+#' a quadrature rule. There the largest relative error of \eqn{\log P(y)}{log P(y)}, measured
+#' on about 10,000 points with `size` up to 2.1e9 and \eqn{|\log P(y)|}{|log P(y)|} above
+#' 1e-290, was 1.4e-15. Membership of
 #' the parameter space is decided by the exact sign of each factor.
 #'
 #' *Tail sums and quantiles.* `pqpd2` adds the probabilities of the side whose

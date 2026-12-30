@@ -167,6 +167,29 @@ inline double log_end_product(double N, double p1, double B2, double B, double M
   return h + SM - (stirling_ratio(B2, r) - stirling_ratio(B, r));
 }
 
+// -sum_{i=0}^{N-1} log{1 - p1/(B + i r)}, B2 = B - p1 > 0, r > 0, with compensation: the terms can be nearly
+// equal, and then the roundings of a plain sum have one sign. Long stretches use the 16-point rule on blocks of
+// 2^e terms with the pole i = -B2/r at least 3 half-lengths from the center: as an integral of 1/(B + i r - u)
+// over 0 < u < p1, the relative truncation error is at most 1.9e-24.
+inline double end_sum(double p1, double B2, double B, double r, int N) noexcept {
+  CompensatedSum sum;
+  const double z = B2 / r, dN = static_cast<double>(N);
+  for (int i = 0; i < N;) {
+    const double len = std::min(dN - i, i + z - 0.5);
+    if (len < 32.0) {
+      sum.add(-std::log1p(-p1 / std::fma(static_cast<double>(i), r, B)));
+      ++i;
+      continue;
+    }
+    const int e = std::ilogb(len);
+    const lkd::BlockRule& rule = lkd::block_rule(e);
+    const double L = std::ldexp(1.0, e), mid = i + 0.5 * (L - 1.0);
+    for (int k = 0; k < 16; ++k) sum.add(-rule.w[k] * L * std::log1p(-p1 / std::fma(mid + rule.x[k] * L, r, B)));
+    i += 1 << e;
+  }
+  return sum.value();
+}
+
 // Log-PMF of the QPD-II for the equivalent parameters with r >= 0, (s, r) -> (s + r, -r) for r < 0.
 // With A1 = p + y s, A2 = q + (n - y) s, A = 1 + n s, and M1, M2, M the same at t = s + r,
 //   log P(y) = log{p q sqrt(n M A / (2 pi y (n - y) M1 M2 A1 A2))} - E(y)
@@ -218,12 +241,10 @@ inline double qpd2_logpmf_scalar(int y, int n, double p, double s, double r,
     const double p1 = (y == 0) ? p : q, lc = (y == 0) ? std::log1p(-p) : std::log(p);
     const double v = lc + log_end_product(dn - 1.0, p1, (y == 0) ? B2 : B1, B, (y == 0) ? M2 : M1, M, r);
     // The closed form has an error of a few units of eps (1 + |log P|), at most 11 eps relative for
-    // |log P| >= 0.1; the O(n) sum is used only for P > 0.9, where that would grow without bound.
+    // |log P| >= 0.1; the sum of the terms is used only for P > 0.9, where that would grow without bound.
     if (!(v > -0.1)) return v;
-    double lp = lc;
-    if (r == 0.0) return lp + (dn - 1.0) * std::log1p(-p1 / A);
-    for (int j = 1; j < n; ++j) lp += std::log1p(-p1 / (std::fma(j, r, A) + Ad.l));
-    return lp;
+    if (r == 0.0) return lc + (dn - 1.0) * std::log1p(-p1 / A);
+    return lc - end_sum(p1, (y == 0) ? B2 : B1, B, r, n - 1);
   }
 
   // (y - n p) / M with the product n p exact

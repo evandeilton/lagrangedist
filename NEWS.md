@@ -6,6 +6,8 @@
 * `n.threads` must be a single integer: `NA`, fractions and vectors are an error, and
   values below 1 mean one thread. At most as many threads are used as there are
   processors available, so that a very large value does not end the session.
+* `dqpd2()` keeps its relative accuracy at 0 and `size` for large sizes when that
+  probability is near 1, and is much faster there.
 
 # lagrangedist 0.1.1
 
