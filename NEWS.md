@@ -12,6 +12,9 @@
   short tails and narrow distributions are fast for large sizes. `pqpd2()` gives
   identical values for repeated and for single parameters, and the alias method of
   `rqpd2()` uses less memory.
+* In the C++ interface, `qpd2_canonical_fisher_scalar()` is accurate for very small `p`
+  and `NaN` when a gradient is infinite. Infinite derivatives of `qpd2_deriv_scalar()`
+  are documented.
 
 # lagrangedist 0.1.1
 

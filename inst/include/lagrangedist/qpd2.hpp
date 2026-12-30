@@ -339,7 +339,9 @@ inline FactorSums factor_sums(double B, double r, int m, int order) noexcept {
 // Log-PMF with its gradient and Hessian in (p, s, r). log P is the sum of log p (y >= 1), log(1 - p) (y < n), and
 // the logarithms of the factors p + y s + j r (j < y) and 1 - p + (n - y) s + j r (j < n - y) minus those of
 // 1 + n s + j r (j < n). Each sum of reciprocals has terms of one sign; only the three sums are subtracted.
-// Requires n >= 1.
+// Requires n >= 1. `valid` means that the value and the derivatives were computed: a derivative above the largest
+// double is Inf with its sign, never NaN, because in the parameter space the factors 1 + n s + j r exceed 1/2 and
+// at most one of the other two sums can overflow.
 inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
                                    int order, bool check_full_support = true) noexcept {
   QPD2Deriv out{};
@@ -396,7 +398,8 @@ inline QPD2Deriv qpd2_deriv_scalar(int y, int n, double p, double s, double r,
   return out;
 }
 
-// Exact O(n) canonical 3x3 Fisher information matrix I_can (Theorem 5(b))
+// Exact O(n) canonical 3x3 Fisher information matrix I_can (Theorem 5(b)). All entries are NaN if the gradient at
+// some count is above the largest double, as for p < 5.6e-309.
 inline arma::mat33 qpd2_canonical_fisher_scalar(int n, double p, double s, double r) noexcept {
   arma::mat33 I(arma::fill::zeros);
   // Outside the space, or with n s + n r beyond the range of doubles, no count has a derivative
@@ -408,7 +411,17 @@ inline arma::mat33 qpd2_canonical_fisher_scalar(int n, double p, double s, doubl
   for (std::int64_t y = 0; y <= n; ++y) {
     QPD2Deriv d = qpd2_deriv_scalar(static_cast<int>(y), n, p, s, r, 1, false);
     if (!d.valid) continue;
-    const double py = std::exp(d.ll);
+    if (!std::isfinite(d.dp) || !std::isfinite(d.ds) || !std::isfinite(d.dr)) {
+      I.fill(std::numeric_limits<double>::quiet_NaN());
+      return I;
+    }
+    double py = std::exp(d.ll);
+    if (py < 1e-290) {
+      // A probability that underflows can have products of order 1: its square root multiplies each factor
+      const double h = std::exp(0.5 * d.ll);
+      d.dp *= h; d.ds *= h; d.dr *= h;
+      py = 1.0;
+    }
     I(0, 0) += py * d.dp * d.dp;
     I(0, 1) += py * d.dp * d.ds;
     I(0, 2) += py * d.dp * d.dr;
