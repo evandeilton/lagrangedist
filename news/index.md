@@ -3,11 +3,17 @@
 ## lagrangedist (development version)
 
 - The package has a website,
-  <https://evandeilton.github.io/lagrangedist/>, and two new vignettes:
+  <https://evandeilton.github.io/lagrangedist/>.
+
+- The vignettes analyze real data.
+  [`vignette("lagrangedist")`](https://evandeilton.github.io/lagrangedist/articles/lagrangedist.md)
+  chooses a distribution for a set of counts and derives the
+  distributions, the new
   [`vignette("fitting-counts")`](https://evandeilton.github.io/lagrangedist/articles/fitting-counts.md)
-  on maximum likelihood for count data and
+  fits regressions to overdispersed counts, underdispersed counts and
+  numbers of successes, and the new
   [`vignette("cpp-interface")`](https://evandeilton.github.io/lagrangedist/articles/cpp-interface.md)
-  on the C++ headers in another package.
+  fits a regression with the C++ headers.
 
 ## lagrangedist 0.1.3
 

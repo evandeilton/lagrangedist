@@ -76,162 +76,587 @@
 
     
     
-<p>The package provides the density, distribution, quantile and random
-generation functions of four families of discrete distributions
-described by Consul and Famoye (2006). This vignette shows how their
-parameters act on counts without an upper bound, on underdispersed
-counts, on counts with extra zeros and on numbers of successes. The
-formulas are in the help pages <code><a href="../reference/lkd.html">?dlkd</a></code>, <code><a href="../reference/zilkd.html">?dzilkd</a></code>,
-<code><a href="../reference/qbd2.html">?dqbd2</a></code> and <code><a href="../reference/qpd2.html">?dqpd2</a></code>.</p>
+<p>Counts rarely follow the Poisson or the binomial distribution
+closely. This vignette shows how to choose among the distributions of
+the package for a given set of counts, what their parameters mean and
+where the distributions come from. Four real data sets are described and
+compared with candidate distributions. Regression models are the subject
+of <code><a href="../articles/fitting-counts.html">vignette("fitting-counts")</a></code>, and calls from C++ that of
+<code><a href="../articles/cpp-interface.html">vignette("cpp-interface")</a></code>.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://evandeilton.github.io/lagrangedist/">lagrangedist</a></span><span class="op">)</span></span></code></pre></div>
 <div class="section level2">
-<h2 id="counts">Counts<a class="anchor" aria-label="anchor" href="#counts"></a>
+<h2 id="which-family-suits-the-data">Which family suits the data<a class="anchor" aria-label="anchor" href="#which-family-suits-the-data"></a>
 </h2>
-<p>The Lagrangian Katz distribution (LKD) is parameterized by its mean
-<code>mu</code>, its dispersion index <code>phi</code> and a shape
-<code>beta &lt; 1</code>. The variance is <code>phi * mu</code> when
-<code>phi</code> is at least <code>max(1 - beta, 1 / (1 - beta))</code>.
-The Poisson distribution has <code>phi = 1</code> and
-<code>beta = 0</code>, the generalized Poisson has
-<code>beta = 0</code>, and the negative binomial of type 1 has
-<code>beta &gt; 0</code> and <code>phi = 1 / (1 - beta)</code>. The mean
-and the variance below agree with <code>mu = 3</code> and
-<code>phi * mu = 6</code>.</p>
+<p>Two features of the data decide most of the choice: whether each
+count has an upper bound known in advance, and how the variance compares
+with that of the Poisson or the binomial. For counts without a bound,
+the function below gives the mean, the dispersion index (variance over
+mean, 1 for a Poisson variable) and the share of zeros, next to the
+share in a Poisson distribution with the same mean.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fl">0</span><span class="op">:</span><span class="fl">500</span></span>
-<span><span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">y</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span><span class="op">)</span></span>
-<span><span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">y</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>total <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">f</span><span class="op">)</span>, mean <span class="op">=</span> <span class="va">m</span>, variance <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="op">(</span><span class="va">y</span> <span class="op">-</span> <span class="va">m</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;    total     mean variance </span></span>
-<span><span class="co">#&gt;        1        3        6</span></span></code></pre></div>
-<p>At a fixed mean and variance, <code>beta</code> changes the shape.
-The difference is small in the center and grows in the upper tail, which
-can be computed directly, also as a logarithm.</p>
+<code class="sourceCode R"><span><span class="va">describe</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>n <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, mean <span class="op">=</span> <span class="va">m</span>, index <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/cor.html" class="external-link">var</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="op">/</span> <span class="va">m</span>, zeros <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span> <span class="op">==</span> <span class="fl">0</span><span class="op">)</span>,</span>
+<span>          poisson.zeros <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="op">-</span><span class="va">m</span><span class="op">)</span><span class="op">)</span>, <span class="fl">3</span><span class="op">)</span></span>
+<span><span class="op">}</span></span></code></pre></div>
+<p>The first two examples come from the package AER: the numbers of
+articles published by 915 doctoral students of biochemistry in the last
+three years of the PhD, and the numbers of boating trips to Lake
+Somerville, Texas, in 1980, reported by 659 registered boat owners. The
+third is computed from the data frame <code>geyser</code> of the package
+MASS, which records the eruptions of Old Faithful from August 1 to
+August 15, 1985. It is the number of eruptions longer than three minutes
+in consecutive windows of six hours. Some durations at night were
+recorded only as short, medium or long and coded as 2, 3 or 4 minutes,
+so the medium ones are not counted.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">beta</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">0.3</span>, <span class="fl">0.5</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span><span class="va">beta</span>,</span>
-<span>      zero <span class="op">=</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">0</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="va">beta</span><span class="op">)</span>,</span>
-<span>      above.20 <span class="op">=</span> <span class="fu"><a href="../reference/lkd.html">plkd</a></span><span class="op">(</span><span class="fl">20</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="va">beta</span>, lower.tail <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>,</span>
-<span>      log.above.200 <span class="op">=</span> <span class="fu"><a href="../reference/lkd.html">plkd</a></span><span class="op">(</span><span class="fl">200</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="va">beta</span>, lower.tail <span class="op">=</span> <span class="cn">FALSE</span>, log.p <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;                        [,1]          [,2]          [,3]</span></span>
-<span><span class="co">#&gt; beta           0.000000e+00  3.000000e-01  5.000000e-01</span></span>
-<span><span class="co">#&gt; zero           1.198733e-01  1.212237e-01  1.250000e-01</span></span>
-<span><span class="co">#&gt; above.20       5.715332e-05  5.039333e-05  3.302097e-05</span></span>
-<span><span class="co">#&gt; log.above.200 -1.057329e+02 -1.099397e+02 -1.307707e+02</span></span></code></pre></div>
-<p>The values <code>beta</code> and <code>-beta / (1 - beta)</code> give
-the same distribution, so an analysis can use
-<code>0 &lt;= beta &lt; 1</code> only.</p>
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="st">"PhDPublications"</span>, package <span class="op">=</span> <span class="st">"AER"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="st">"RecreationDemand"</span>, package <span class="op">=</span> <span class="st">"AER"</span><span class="op">)</span></span>
+<span><span class="va">articles</span> <span class="op">&lt;-</span> <span class="va">PhDPublications</span><span class="op">$</span><span class="va">articles</span></span>
+<span><span class="va">trips</span> <span class="op">&lt;-</span> <span class="va">RecreationDemand</span><span class="op">$</span><span class="va">trips</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>articles <span class="op">=</span> <span class="fu">describe</span><span class="op">(</span><span class="va">articles</span><span class="op">)</span>, trips <span class="op">=</span> <span class="fu">describe</span><span class="op">(</span><span class="va">trips</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt;            n  mean  index zeros poisson.zeros</span></span>
+<span><span class="co">#&gt; articles 915 1.693  2.191 0.301         0.184</span></span>
+<span><span class="co">#&gt; trips    659 2.244 17.643 0.633         0.106</span></span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Time of each eruption in hours, and counts in complete windows only</span></span>
+<span><span class="va">hours</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cumsum.html" class="external-link">cumsum</a></span><span class="op">(</span><span class="fu">MASS</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/pkg/MASS/man/geyser.html" class="external-link">geyser</a></span><span class="op">$</span><span class="va">waiting</span><span class="op">)</span> <span class="op">/</span> <span class="fl">60</span></span>
+<span><span class="va">long</span> <span class="op">&lt;-</span> <span class="va">hours</span><span class="op">[</span><span class="fu">MASS</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/pkg/MASS/man/geyser.html" class="external-link">geyser</a></span><span class="op">$</span><span class="va">duration</span> <span class="op">&gt;</span> <span class="fl">3</span><span class="op">]</span></span>
+<span><span class="va">eruptions</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tabulate.html" class="external-link">tabulate</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">floor</a></span><span class="op">(</span><span class="va">long</span> <span class="op">/</span> <span class="fl">6</span><span class="op">)</span> <span class="op">+</span> <span class="fl">1</span>, nbins <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">floor</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="va">hours</span><span class="op">)</span> <span class="op">/</span> <span class="fl">6</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu">describe</span><span class="op">(</span><span class="va">eruptions</span><span class="op">)</span></span>
+<span><span class="co">#&gt;             n          mean         index         zeros poisson.zeros </span></span>
+<span><span class="co">#&gt;        60.000         3.200         0.210         0.000         0.041</span></span></code></pre></div>
+<p>The articles and the trips are overdispersed, the trips strongly, and
+the eruptions are underdispersed. The table gives the family to try
+first. The last column names the usual distributions that the family
+contains.</p>
+<table class="table">
+<colgroup>
+<col width="16%">
+<col width="18%">
+<col width="22%">
+<col width="24%">
+<col width="20%">
+</colgroup>
+<thead><tr class="header">
+<th align="left">Counts</th>
+<th align="left">Feature</th>
+<th align="left">Functions</th>
+<th align="left">Parameters</th>
+<th align="left">Contains</th>
+</tr></thead>
+<tbody>
+<tr class="odd">
+<td align="left">no bound</td>
+<td align="left">index about 1 or more</td>
+<td align="left"><code><a href="../reference/lkd.html">dlkd()</a></code></td>
+<td align="left">
+<code>mu</code>, <code>phi</code>,
+<code>beta</code>
+</td>
+<td align="left">Poisson, generalized Poisson, negative binomial</td>
+</tr>
+<tr class="even">
+<td align="left">no bound</td>
+<td align="left">index below 1</td>
+<td align="left"><code>dlkd(truncate = TRUE)</code></td>
+<td align="left">
+<code>mu</code>, <code>phi</code>,
+<code>beta</code>
+</td>
+<td align="left">binomial, see <code><a href="../reference/lkd.html">?dlkd</a></code>
+</td>
+</tr>
+<tr class="odd">
+<td align="left">no bound</td>
+<td align="left">more zeros than the fitted <code><a href="../reference/lkd.html">dlkd()</a></code>
+</td>
+<td align="left"><code><a href="../reference/zilkd.html">dzilkd()</a></code></td>
+<td align="left">the same and <code>pi</code>
+</td>
+<td align="left">zero-inflated Poisson and negative binomial</td>
+</tr>
+<tr class="even">
+<td align="left">successes out of <code>size</code>
+</td>
+<td align="left">more or less varied than the binomial</td>
+<td align="left"><code><a href="../reference/qbd2.html">dqbd2()</a></code></td>
+<td align="left">
+<code>prob</code>, <code>s</code>
+</td>
+<td align="left">binomial</td>
+</tr>
+<tr class="odd">
+<td align="left">successes out of <code>size</code>
+</td>
+<td align="left">as above, with a second parameter for the shape</td>
+<td align="left"><code><a href="../reference/qpd2.html">dqpd2()</a></code></td>
+<td align="left">
+<code>prob</code>, <code>s</code>, <code>r</code>
+</td>
+<td align="left">binomial, beta-binomial, <code><a href="../reference/qbd2.html">dqbd2()</a></code>
+</td>
+</tr>
+</tbody>
+</table>
+<p>The index refers to counts with a common mean. If the mean depends on
+covariates, part of the variation in the raw counts is due to them, and
+what matters is the index around the regression. Raw counts with an
+index near 1 can then be underdispersed given the covariates.</p>
 </div>
 <div class="section level2">
-<h2 id="underdispersion">Underdispersion<a class="anchor" aria-label="anchor" href="#underdispersion"></a>
+<h2 id="mean-dispersion-and-shape">Mean, dispersion and shape<a class="anchor" aria-label="anchor" href="#mean-dispersion-and-shape"></a>
 </h2>
-<p>For <code>phi</code> below the minimum, which includes every
-<code>phi &lt; 1</code>, the support is finite and the argument
-<code>truncate = TRUE</code> gives the normalized distribution on it.
-<code><a href="../reference/lkd_support.html">lkd_is_truncated()</a></code> identifies this case and
-<code><a href="../reference/lkd_support.html">lkd_support_end()</a></code> gives the last count.</p>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/lkd_support.html">lkd_is_truncated</a></span><span class="op">(</span>phi <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.6</span>, <span class="fl">1</span>, <span class="fl">2</span><span class="op">)</span>, beta <span class="op">=</span> <span class="fl">0.3</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1]  TRUE  TRUE FALSE</span></span>
-<span><span class="fu"><a href="../reference/lkd_support.html">lkd_support_end</a></span><span class="op">(</span>mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">0.6</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 13</span></span>
-<span></span>
-<span><span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">20</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">0.6</span>, truncate <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">20</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>total <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">f</span><span class="op">)</span>, mean <span class="op">=</span> <span class="va">m</span>, ratio <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">20</span> <span class="op">-</span> <span class="va">m</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span> <span class="op">/</span> <span class="va">m</span><span class="op">)</span></span>
-<span><span class="co">#&gt; total  mean ratio </span></span>
-<span><span class="co">#&gt;   1.0   3.0   0.6</span></span></code></pre></div>
-<p>The mean and the dispersion index of the truncated distribution are
-close to <code>mu</code> and <code>phi</code> here, but they differ when
-<code>mu</code> or <code>phi</code> is small. Without
-<code>truncate = TRUE</code> the functions return the values of the
-formula, which need not add to one, and give a warning.</p>
+<p>This section fits the counts of articles and explains the parameters
+of the Lagrangian Katz distribution (LKD). Its mean is <code>mu</code>,
+its variance is <code>phi * mu</code>, and <code>beta</code> changes the
+shape while both stay fixed. This holds when <code>phi</code> is at
+least <code>max(1 - beta, 1 / (1 - beta))</code>. Values
+<code>0 &lt;= beta &lt; 1</code> are enough, as shown in the next
+section, and for a given <code>phi</code> above 1 they run from one
+familiar distribution to another: <code>beta = 0</code> is the
+generalized Poisson, and the largest value,
+<code>beta = 1 - 1 / phi</code>, is the negative binomial. The Poisson
+has <code>phi = 1</code> and <code>beta = 0</code>.</p>
+<p>The function below maximizes the likelihood. Its coordinates are the
+logarithm of <code>mu</code>, the logit of <code>b + beta</code>, where
+<code>b</code> is the second dispersion parameter of <code><a href="../reference/lkd.html">?dlkd</a></code>,
+and the share of <code>beta</code> in that sum. A share of 0 is the
+generalized Poisson and a share of 1 the negative binomial. The
+probability <code>pi</code> of an extra zero is used later. The starting
+values, the bounds and the unit of <code>log(mu)</code> follow the size
+and the dispersion of the counts.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">k</span> <span class="op">&lt;-</span> <span class="fl">0</span><span class="op">:</span><span class="fl">12</span></span>
-<span><span class="va">p</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">k</span>, <span class="fl">3</span>, <span class="fl">0.6</span>, truncate <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/stats/Poisson.html" class="external-link">dpois</a></span><span class="op">(</span><span class="va">k</span>, <span class="fl">3</span><span class="op">)</span>, <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">k</span>, <span class="fl">3</span>, <span class="fl">2</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/matplot.html" class="external-link">matplot</a></span><span class="op">(</span><span class="va">k</span>, <span class="va">p</span>, type <span class="op">=</span> <span class="st">"b"</span>, pch <span class="op">=</span> <span class="fl">15</span><span class="op">:</span><span class="fl">17</span>, lty <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, col <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"#0072B2"</span>, <span class="st">"black"</span>, <span class="st">"#D55E00"</span><span class="op">)</span>,</span>
-<span>        xlab <span class="op">=</span> <span class="st">"y"</span>, ylab <span class="op">=</span> <span class="st">"probability"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/legend.html" class="external-link">legend</a></span><span class="op">(</span><span class="st">"topright"</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"phi = 0.6"</span>, <span class="st">"Poisson"</span>, <span class="st">"phi = 2"</span><span class="op">)</span>, pch <span class="op">=</span> <span class="fl">15</span><span class="op">:</span><span class="fl">17</span>, lty <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>,</span>
-<span>       col <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"#0072B2"</span>, <span class="st">"black"</span>, <span class="st">"#D55E00"</span><span class="op">)</span>, bty <span class="op">=</span> <span class="st">"n"</span><span class="op">)</span></span></code></pre></div>
-<p><img src="lagrangedist_files/figure-html/unnamed-chunk-5-1.png" class="r-plt" alt="Mass functions of an underdispersed LKD, the Poisson and an overdispersed LKD with mean parameter 3" width="576"></p>
+<code class="sourceCode R"><span><span class="va">fit_lkd</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">y</span>, <span class="va">fixed</span> <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span></span>
+<span>  <span class="va">index</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/cor.html" class="external-link">var</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="op">/</span> <span class="va">m</span>, <span class="fl">1.05</span><span class="op">)</span></span>
+<span>  <span class="va">unit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="va">index</span> <span class="op">/</span> <span class="op">(</span><span class="va">m</span> <span class="op">*</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">)</span><span class="op">)</span>  <span class="co"># standard error of log(mean(y))</span></span>
+<span>  <span class="va">par_of</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="va">total</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/Logistic.html" class="external-link">plogis</a></span><span class="op">(</span><span class="va">th</span><span class="op">[[</span><span class="st">"lsum"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
+<span>    <span class="va">beta</span> <span class="op">&lt;-</span> <span class="va">total</span> <span class="op">*</span> <span class="va">th</span><span class="op">[[</span><span class="st">"share"</span><span class="op">]</span><span class="op">]</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>mu <span class="op">=</span> <span class="va">m</span> <span class="op">*</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">unit</span> <span class="op">*</span> <span class="va">th</span><span class="op">[[</span><span class="st">"lmu"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span>, phi <span class="op">=</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">total</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span>, beta <span class="op">=</span> <span class="va">beta</span>,</span>
+<span>      b <span class="op">=</span> <span class="va">total</span> <span class="op">*</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">th</span><span class="op">[[</span><span class="st">"share"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span>, pi <span class="op">=</span> <span class="va">th</span><span class="op">[[</span><span class="st">"pi"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
+<span>  <span class="op">}</span></span>
+<span>  <span class="va">nll</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="va">p</span> <span class="op">&lt;-</span> <span class="fu">par_of</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">th</span>, <span class="va">fixed</span><span class="op">)</span><span class="op">)</span></span>
+<span>    <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="../reference/zilkd.html">dzilkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">p</span><span class="op">[[</span><span class="st">"mu"</span><span class="op">]</span><span class="op">]</span>, beta <span class="op">=</span> <span class="va">p</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span>, b <span class="op">=</span> <span class="va">p</span><span class="op">[[</span><span class="st">"b"</span><span class="op">]</span><span class="op">]</span>, pi <span class="op">=</span> <span class="va">p</span><span class="op">[[</span><span class="st">"pi"</span><span class="op">]</span><span class="op">]</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="op">}</span></span>
+<span>  <span class="va">zeros</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span> <span class="op">==</span> <span class="fl">0</span><span class="op">)</span>, <span class="fl">0.01</span><span class="op">)</span>  <span class="co"># no estimate of pi is above the share of zeros</span></span>
+<span>  <span class="co"># b + beta at the sample index, from the generalized Poisson to the negative binomial</span></span>
+<span>  <span class="va">lsum</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/Logistic.html" class="external-link">qlogis</a></span><span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">index</span><span class="op">^</span><span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.5</span>, <span class="fl">0.75</span>, <span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="co"># The last start has little dispersion and most zeros from pi</span></span>
+<span>  <span class="va">start</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span>lmu <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">0</span>, <span class="fl">0</span>, <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="fl">0.9</span> <span class="op">*</span> <span class="va">zeros</span><span class="op">)</span> <span class="op">/</span> <span class="va">unit</span><span class="op">)</span>, lsum <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">lsum</span>, <span class="op">-</span><span class="fl">1</span><span class="op">)</span>,</span>
+<span>                 share <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.1</span>, <span class="fl">0.5</span>, <span class="fl">0.9</span>, <span class="fl">0.5</span><span class="op">)</span>, pi <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.1</span>, <span class="fl">0.1</span>, <span class="fl">0.1</span>, <span class="fl">0.9</span><span class="op">)</span> <span class="op">*</span> <span class="va">zeros</span><span class="op">)</span></span>
+<span>  <span class="va">lower</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>lmu <span class="op">=</span> <span class="op">-</span><span class="fl">5</span> <span class="op">/</span> <span class="va">unit</span>, lsum <span class="op">=</span> <span class="op">-</span><span class="fl">10</span>, share <span class="op">=</span> <span class="fl">0</span>, pi <span class="op">=</span> <span class="fl">0</span><span class="op">)</span></span>
+<span>  <span class="va">upper</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>lmu <span class="op">=</span> <span class="op">(</span><span class="fl">5</span> <span class="op">-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="fl">0.9</span> <span class="op">*</span> <span class="va">zeros</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="va">unit</span>, lsum <span class="op">=</span> <span class="va">lsum</span><span class="op">[</span><span class="fl">3</span><span class="op">]</span> <span class="op">+</span> <span class="fl">3</span>, share <span class="op">=</span> <span class="fl">1</span>, pi <span class="op">=</span> <span class="va">zeros</span><span class="op">)</span></span>
+<span>  <span class="va">free</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sets.html" class="external-link">setdiff</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">start</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">fixed</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="va">runs</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">4</span>, <span class="kw">function</span><span class="op">(</span><span class="va">i</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/stats/optim.html" class="external-link">optim</a></span><span class="op">(</span><span class="va">start</span><span class="op">[</span><span class="va">i</span>, <span class="va">free</span><span class="op">]</span>, <span class="va">nll</span>, method <span class="op">=</span> <span class="st">"L-BFGS-B"</span>, lower <span class="op">=</span> <span class="va">lower</span><span class="op">[</span><span class="va">free</span><span class="op">]</span>, upper <span class="op">=</span> <span class="va">upper</span><span class="op">[</span><span class="va">free</span><span class="op">]</span><span class="op">)</span></span>
+<span>  <span class="op">}</span><span class="op">)</span></span>
+<span>  <span class="va">best</span> <span class="op">&lt;-</span> <span class="va">runs</span><span class="op">[[</span><span class="fu"><a href="https://rdrr.io/r/base/which.min.html" class="external-link">which.min</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">runs</span>, <span class="va">`[[`</span>, <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span>, <span class="st">"value"</span><span class="op">)</span><span class="op">)</span><span class="op">]</span><span class="op">]</span></span>
+<span>  <span class="kw">if</span> <span class="op">(</span><span class="va">best</span><span class="op">$</span><span class="va">convergence</span> <span class="op">!=</span> <span class="fl">0</span><span class="op">)</span> <span class="kw"><a href="https://rdrr.io/r/base/warning.html" class="external-link">warning</a></span><span class="op">(</span><span class="st">"optim: "</span>, <span class="va">best</span><span class="op">$</span><span class="va">message</span><span class="op">)</span></span>
+<span>  <span class="va">par</span> <span class="op">&lt;-</span> <span class="fu">par_of</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">best</span><span class="op">$</span><span class="va">par</span>, <span class="va">fixed</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="co"># The bounds of share and pi are natural limits; those of mu and phi only limit the search</span></span>
+<span>  <span class="va">at</span> <span class="op">&lt;-</span> <span class="va">best</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"lmu"</span>, <span class="st">"lsum"</span><span class="op">)</span><span class="op">]</span></span>
+<span>  <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/any.html" class="external-link">any</a></span><span class="op">(</span><span class="va">at</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="va">lower</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span> <span class="op">+</span> <span class="fl">0.01</span>, <span class="va">at</span> <span class="op">&gt;</span> <span class="va">upper</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">2</span><span class="op">]</span> <span class="op">-</span> <span class="fl">0.01</span><span class="op">)</span><span class="op">)</span> <span class="kw"><a href="https://rdrr.io/r/base/warning.html" class="external-link">warning</a></span><span class="op">(</span><span class="st">"mu or phi is at a bound"</span><span class="op">)</span></span>
+<span>  <span class="kw">if</span> <span class="op">(</span><span class="va">par</span><span class="op">[[</span><span class="st">"phi"</span><span class="op">]</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">1.001</span><span class="op">)</span> <span class="kw"><a href="https://rdrr.io/r/base/warning.html" class="external-link">warning</a></span><span class="op">(</span><span class="st">"phi is at its minimum, as in a Poisson"</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">par</span>, logLik <span class="op">=</span> <span class="op">-</span><span class="va">best</span><span class="op">$</span><span class="va">value</span>, AIC <span class="op">=</span> <span class="fl">2</span> <span class="op">*</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">free</span><span class="op">)</span> <span class="op">+</span> <span class="fl">2</span> <span class="op">*</span> <span class="va">best</span><span class="op">$</span><span class="va">value</span><span class="op">)</span></span>
+<span><span class="op">}</span></span>
+<span><span class="va">candidates</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/cor.html" class="external-link">var</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">)</span> <span class="kw"><a href="https://rdrr.io/r/base/stop.html" class="external-link">stop</a></span><span class="op">(</span><span class="st">"the index is below 1: use the truncated form"</span><span class="op">)</span></span>
+<span>  <span class="va">l</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Poisson.html" class="external-link">dpois</a></span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>poisson <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, <span class="fl">1</span>, <span class="fl">0</span>, <span class="fl">0</span>, <span class="fl">0</span>, <span class="va">l</span>, <span class="fl">2</span> <span class="op">-</span> <span class="fl">2</span> <span class="op">*</span> <span class="va">l</span><span class="op">)</span>,</span>
+<span>        gen.poisson <span class="op">=</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>share <span class="op">=</span> <span class="fl">0</span>, pi <span class="op">=</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>        neg.binomial <span class="op">=</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>share <span class="op">=</span> <span class="fl">1</span>, pi <span class="op">=</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>        lkd <span class="op">=</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>pi <span class="op">=</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>        zero.infl.gp <span class="op">=</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>share <span class="op">=</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>        zero.infl.nb <span class="op">=</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>share <span class="op">=</span> <span class="fl">1</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit_articles</span> <span class="op">&lt;-</span> <span class="fu">candidates</span><span class="op">(</span><span class="va">articles</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">fit_articles</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="co">#&gt;                mu  phi beta   b pi   logLik     AIC</span></span>
+<span><span class="co">#&gt; poisson      1.69 1.00  0.0 0.0  0 -1742.57 3487.15</span></span>
+<span><span class="co">#&gt; gen.poisson  1.69 2.04  0.0 0.3  0 -1608.27 3220.54</span></span>
+<span><span class="co">#&gt; neg.binomial 1.69 1.99  0.5 0.0  0 -1609.94 3223.87</span></span>
+<span><span class="co">#&gt; lkd          1.69 2.04  0.0 0.3  0 -1608.27 3222.54</span></span>
+<span><span class="co">#&gt; zero.infl.gp 1.69 2.04  0.0 0.3  0 -1608.27 3222.54</span></span>
+<span><span class="co">#&gt; zero.infl.nb 1.69 1.99  0.5 0.0  0 -1609.94 3225.87</span></span></code></pre></div>
+<p>The students published 1.69 articles on average, with a variance
+about twice the mean. The Poisson is more than 130 log-likelihood units
+behind. The full LKD ends at <code>beta = 0</code>, so the generalized
+Poisson is enough, and it is about 1.7 units ahead of the negative
+binomial, a small difference. No extra zeros are needed: the 30% of
+zeros that look excessive next to a Poisson follow from the
+overdispersion.</p>
+<p>The negative binomial can be checked against
+<code><a href="https://rdrr.io/pkg/MASS/man/fitdistr.html" class="external-link">MASS::fitdistr()</a></code>. Without covariates its types 1 and 2 are
+the same distribution. In a regression they differ, and the order of the
+models can change, as <code><a href="../articles/fitting-counts.html">vignette("fitting-counts")</a></code> shows for
+these data.</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">reference</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">as.numeric</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/logLik.html" class="external-link">logLik</a></span><span class="op">(</span><span class="fu">MASS</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/MASS/man/fitdistr.html" class="external-link">fitdistr</a></span><span class="op">(</span><span class="va">articles</span>, <span class="st">"negative binomial"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/all.equal.html" class="external-link">all.equal</a></span><span class="op">(</span><span class="va">reference</span>, <span class="va">fit_articles</span><span class="op">[[</span><span class="st">"neg.binomial"</span>, <span class="st">"logLik"</span><span class="op">]</span><span class="op">]</span>, tolerance <span class="op">=</span> <span class="fl">1e-6</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
+<p>The right panel shows the upper tail on the log scale, where the
+distributions separate.</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">gp</span> <span class="op">&lt;-</span> <span class="va">fit_articles</span><span class="op">[</span><span class="st">"gen.poisson"</span>, <span class="op">]</span></span>
+<span><span class="va">nb</span> <span class="op">&lt;-</span> <span class="va">fit_articles</span><span class="op">[</span><span class="st">"neg.binomial"</span>, <span class="op">]</span></span>
+<span><span class="va">colors</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"#0072B2"</span>, <span class="st">"black"</span>, <span class="st">"#D55E00"</span><span class="op">)</span></span>
+<span><span class="va">old</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/graphics/par.html" class="external-link">par</a></span><span class="op">(</span>mfrow <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">2</span><span class="op">)</span>, mar <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">4</span>, <span class="fl">4</span>, <span class="fl">1</span>, <span class="fl">0.5</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fl">0</span><span class="op">:</span><span class="fl">10</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/tabulate.html" class="external-link">tabulate</a></span><span class="op">(</span><span class="va">articles</span> <span class="op">+</span> <span class="fl">1</span><span class="op">)</span><span class="op">[</span><span class="va">y</span> <span class="op">+</span> <span class="fl">1</span><span class="op">]</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">articles</span><span class="op">)</span>, type <span class="op">=</span> <span class="st">"h"</span>, lwd <span class="op">=</span> <span class="fl">7</span>, lend <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>     col <span class="op">=</span> <span class="st">"grey75"</span>, ylim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">0.35</span><span class="op">)</span>, xlab <span class="op">=</span> <span class="st">"articles"</span>, ylab <span class="op">=</span> <span class="st">"probability"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/matplot.html" class="external-link">matlines</a></span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">gp</span><span class="op">[[</span><span class="st">"mu"</span><span class="op">]</span><span class="op">]</span>, <span class="va">gp</span><span class="op">[[</span><span class="st">"phi"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/stats/Poisson.html" class="external-link">dpois</a></span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">articles</span><span class="op">)</span><span class="op">)</span><span class="op">)</span>, type <span class="op">=</span> <span class="st">"b"</span>,</span>
+<span>         pch <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">16</span>, <span class="fl">17</span><span class="op">)</span>, lty <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">3</span><span class="op">)</span>, col <span class="op">=</span> <span class="va">colors</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">3</span><span class="op">)</span><span class="op">]</span><span class="op">)</span></span>
+<span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fl">0</span><span class="op">:</span><span class="fl">18</span></span>
+<span><span class="va">tails</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">plkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">gp</span><span class="op">[[</span><span class="st">"mu"</span><span class="op">]</span><span class="op">]</span>, <span class="va">gp</span><span class="op">[[</span><span class="st">"phi"</span><span class="op">]</span><span class="op">]</span>, lower.tail <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>,</span>
+<span>               <span class="fu"><a href="../reference/lkd.html">plkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">nb</span><span class="op">[[</span><span class="st">"mu"</span><span class="op">]</span><span class="op">]</span>, b <span class="op">=</span> <span class="fl">0</span>, beta <span class="op">=</span> <span class="va">nb</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span>, lower.tail <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>,</span>
+<span>               <span class="fu"><a href="https://rdrr.io/r/stats/Poisson.html" class="external-link">ppois</a></span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">articles</span><span class="op">)</span>, lower.tail <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">y</span>, <span class="fl">1</span> <span class="op">-</span> <span class="fu"><a href="https://rdrr.io/r/stats/ecdf.html" class="external-link">ecdf</a></span><span class="op">(</span><span class="va">articles</span><span class="op">)</span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, log <span class="op">=</span> <span class="st">"y"</span>, pch <span class="op">=</span> <span class="fl">1</span>, cex <span class="op">=</span> <span class="fl">1.3</span>, ylim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1e-6</span>, <span class="fl">1</span><span class="op">)</span>,</span>
+<span>     xlab <span class="op">=</span> <span class="st">"y"</span>, ylab <span class="op">=</span> <span class="st">"P(more than y)"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/matplot.html" class="external-link">matlines</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">tails</span>, lty <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, lwd <span class="op">=</span> <span class="fl">2</span>, col <span class="op">=</span> <span class="va">colors</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/legend.html" class="external-link">legend</a></span><span class="op">(</span><span class="st">"bottomleft"</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"observed"</span>, <span class="st">"gen. Poisson"</span>, <span class="st">"neg. binomial"</span>, <span class="st">"Poisson"</span><span class="op">)</span>,</span>
+<span>       pch <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="cn">NA</span>, <span class="cn">NA</span>, <span class="cn">NA</span><span class="op">)</span>, lty <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="cn">NA</span>, <span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">)</span>, lwd <span class="op">=</span> <span class="fl">2</span>, col <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"black"</span>, <span class="va">colors</span><span class="op">)</span>,</span>
+<span>       bty <span class="op">=</span> <span class="st">"n"</span>, cex <span class="op">=</span> <span class="fl">0.8</span><span class="op">)</span></span></code></pre></div>
+<p><img src="lagrangedist_files/figure-html/unnamed-chunk-8-1.png" class="r-plt" alt="Left: observed shares of students by number of articles, close to the generalized Poisson while the Poisson has too few zeros and too many counts from 1 to 3. Right: upper tail probabilities on a log scale; the Poisson falls far below the data, and the generalized Poisson lies slightly above the negative binomial" width="672"></p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/par.html" class="external-link">par</a></span><span class="op">(</span><span class="va">old</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">articles</span><span class="op">)</span> <span class="op">*</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>observed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">articles</span> <span class="op">&gt;</span> <span class="fl">10</span><span class="op">)</span>, gen.poisson <span class="op">=</span> <span class="va">tails</span><span class="op">[</span><span class="fl">11</span>, <span class="fl">1</span><span class="op">]</span>,</span>
+<span>              neg.binomial <span class="op">=</span> <span class="va">tails</span><span class="op">[</span><span class="fl">11</span>, <span class="fl">2</span><span class="op">]</span>, poisson <span class="op">=</span> <span class="va">tails</span><span class="op">[</span><span class="fl">11</span>, <span class="fl">3</span><span class="op">]</span><span class="op">)</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="co">#&gt;     observed  gen.poisson neg.binomial      poisson </span></span>
+<span><span class="co">#&gt;         5.00         2.30         1.75         0.00</span></span></code></pre></div>
+<p>Five students published more than ten articles. The two overdispersed
+distributions expect about two, and the Poisson practically none.
+Covariates may explain some of these large counts.</p>
+</div>
+<div class="section level2">
+<h2 id="where-the-distributions-come-from">Where the distributions come from<a class="anchor" aria-label="anchor" href="#where-the-distributions-come-from"></a>
+</h2>
+<p>This section derives the LKD, which explains its variance, its
+special cases and the role of <code>beta</code>. Let <span class="math inline">f</span> and <span class="math inline">g</span> be
+probability generating functions with <span class="math inline">g(0)
+&gt; 0</span>, and let <span class="math inline">z(u)</span> be the
+solution of <span class="math inline">z = u\,g(z)</span> with <span class="math inline">z(0) = 0</span>. Lagrange’s expansion of <span class="math inline">f(z(u))</span> in powers of <span class="math inline">u</span> has the coefficients <span class="math display">P(Y = 0) = f(0), \qquad
+P(Y = y) = \frac{1}{y!} \left[\frac{d^{\,y-1}}{dz^{\,y-1}}
+\left\{g(z)^y f'(z)\right\}\right]_{z = 0}, \quad y \ge 1 .</span>
+They add to one when the mean <span class="math inline">g'(1)</span>
+is at most 1, and define the Lagrangian distributions (Consul and
+Famoye, 2006).</p>
+<p>The equation has a direct reading. Let a population start with a
+random number of individuals with generating function <span class="math inline">f</span>, and let each individual have a number of
+children with generating function <span class="math inline">g</span>,
+independently. The total size of the family tree of one individual,
+counting that individual, has a generating function that satisfies <span class="math inline">z = u\,g(z)</span>: one factor <span class="math inline">u</span> for the individual and one <span class="math inline">z</span> for each child. The number of individuals
+ever born then has generating function <span class="math inline">f(z(u))</span>. In a queue with a single server, the
+children of a customer are those who arrive during the service of that
+customer. If <span class="math inline">f</span> describes the customers
+waiting at the start, <span class="math inline">Y</span> is the number
+served until the server is idle. The mean <span class="math inline">g'(1)</span> must be below 1 for the mean of
+<span class="math inline">Y</span> to be finite.</p>
+<p>The LKD takes both generating functions from the same family (Katz),
+with <span class="math inline">0 &lt; \beta &lt; 1</span>, <span class="math inline">a &gt; 0</span> and <span class="math inline">b \ge
+0</span>, <span class="math display">f(z) = \left(\frac{1 - \beta}{1 -
+\beta z}\right)^{a/\beta}, \qquad
+g(z) = \left(\frac{1 - \beta}{1 - \beta z}\right)^{b/\beta},</span>
+which are negative binomials of sizes <span class="math inline">a/\beta</span> and <span class="math inline">b/\beta</span> with probability <span class="math inline">1 - \beta</span>. In the limit <span class="math inline">\beta \to 0</span> they are Poisson with means <span class="math inline">a</span> and <span class="math inline">b</span>.
+Since <span class="math inline">g^y f' = a (1 - \beta)^{k} (1 -
+\beta z)^{-k - 1}</span> with <span class="math inline">k = (a + b
+y)/\beta</span>, the derivatives at 0 give <span class="math display">P(Y = y) = \frac{a}{y!} \prod_{j=1}^{y-1} (a + b y
++ \beta j)\,
+(1 - \beta)^{(a + b y)/\beta}, \quad y \ge 1,</span> the mass function
+of <code><a href="../reference/lkd.html">?dlkd</a></code>. Without children, <span class="math inline">b =
+0</span>, only the negative binomial <span class="math inline">f</span>
+is left. With <span class="math inline">\beta = 0</span> the initial
+number and the numbers of children are Poisson, and <span class="math inline">Y</span> is generalized Poisson. In a queue with
+Poisson arrivals this corresponds to a constant service time, while
+<span class="math inline">\beta &gt; 0</span> corresponds to service
+times with a gamma distribution.</p>
+<p>A simulation of the population confirms the correspondence. The
+parameters are related by <span class="math inline">w = \sqrt{(1 -
+\beta)/\phi}</span>, <span class="math inline">a = \mu w</span> and
+<span class="math inline">b = 1 - \beta - w</span>. The mean and the
+dispersion index are close to those of the articles.</p>
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">total_born</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">n</span>, <span class="va">a</span>, <span class="va">b</span>, <span class="va">beta</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">alive</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/NegBinomial.html" class="external-link">rnbinom</a></span><span class="op">(</span><span class="va">n</span>, size <span class="op">=</span> <span class="va">a</span> <span class="op">/</span> <span class="va">beta</span>, prob <span class="op">=</span> <span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span><span class="op">)</span></span>
+<span>  <span class="va">total</span> <span class="op">&lt;-</span> <span class="va">alive</span></span>
+<span>  <span class="kw">while</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/any.html" class="external-link">any</a></span><span class="op">(</span><span class="va">alive</span> <span class="op">&gt;</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="co"># The children of k individuals together are negative binomial of size k * b / beta</span></span>
+<span>    <span class="va">k</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/which.html" class="external-link">which</a></span><span class="op">(</span><span class="va">alive</span> <span class="op">&gt;</span> <span class="fl">0</span><span class="op">)</span></span>
+<span>    <span class="va">alive</span><span class="op">[</span><span class="va">k</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/NegBinomial.html" class="external-link">rnbinom</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">k</span><span class="op">)</span>, size <span class="op">=</span> <span class="va">alive</span><span class="op">[</span><span class="va">k</span><span class="op">]</span> <span class="op">*</span> <span class="va">b</span> <span class="op">/</span> <span class="va">beta</span>, prob <span class="op">=</span> <span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span><span class="op">)</span></span>
+<span>    <span class="va">total</span><span class="op">[</span><span class="va">k</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="va">total</span><span class="op">[</span><span class="va">k</span><span class="op">]</span> <span class="op">+</span> <span class="va">alive</span><span class="op">[</span><span class="va">k</span><span class="op">]</span></span>
+<span>  <span class="op">}</span></span>
+<span>  <span class="va">total</span></span>
+<span><span class="op">}</span></span>
+<span><span class="va">mu</span> <span class="op">&lt;-</span> <span class="fl">1.7</span>; <span class="va">phi</span> <span class="op">&lt;-</span> <span class="fl">2</span>; <span class="va">beta</span> <span class="op">&lt;-</span> <span class="fl">0.3</span></span>
+<span><span class="va">w</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span><span class="op">)</span> <span class="op">/</span> <span class="va">phi</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span>
+<span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">1e5</span></span>
+<span><span class="va">born</span> <span class="op">&lt;-</span> <span class="fu">total_born</span><span class="op">(</span><span class="va">n</span>, a <span class="op">=</span> <span class="va">mu</span> <span class="op">*</span> <span class="va">w</span>, b <span class="op">=</span> <span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span> <span class="op">-</span> <span class="va">w</span>, beta <span class="op">=</span> <span class="va">beta</span><span class="op">)</span></span>
+<span><span class="va">p</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">7</span>, <span class="va">mu</span>, <span class="va">phi</span>, <span class="va">beta</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>simulated <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/tabulate.html" class="external-link">tabulate</a></span><span class="op">(</span><span class="va">born</span> <span class="op">+</span> <span class="fl">1</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">8</span><span class="op">]</span> <span class="op">/</span> <span class="va">n</span>, dlkd <span class="op">=</span> <span class="va">p</span>,</span>
+<span>            std.error <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="va">p</span> <span class="op">*</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">p</span><span class="op">)</span> <span class="op">/</span> <span class="va">n</span><span class="op">)</span><span class="op">)</span>, <span class="fl">4</span><span class="op">)</span></span>
+<span><span class="co">#&gt;             [,1]   [,2]   [,3]   [,4]   [,5]   [,6]   [,7]   [,8]</span></span>
+<span><span class="co">#&gt; simulated 0.3034 0.2668 0.1793 0.1092 0.0630 0.0342 0.0196 0.0105</span></span>
+<span><span class="co">#&gt; dlkd      0.3025 0.2674 0.1790 0.1085 0.0628 0.0355 0.0198 0.0110</span></span>
+<span><span class="co">#&gt; std.error 0.0015 0.0014 0.0012 0.0010 0.0008 0.0006 0.0004 0.0003</span></span></code></pre></div>
+<p>A good fit does not show that the counts arose in this way. The
+negative binomial, for instance, is also a Poisson with a gamma
+distributed mean.</p>
+<p>The equation <span class="math inline">z = u\,g(z)</span> also gives
+the cumulants, and with them the variance. Let <span class="math inline">\kappa(s) = \{\log(1 - \beta) - \log(1 - \beta
+e^s)\}/\beta</span>, so that <span class="math inline">\log f(e^s) =
+a\,\kappa(s)</span> and <span class="math inline">\log g(e^s) =
+b\,\kappa(s)</span>. With <span class="math inline">z = e^s</span> and
+<span class="math inline">u = e^t</span>, the cumulant generating
+function <span class="math inline">K</span> of <span class="math inline">Y</span> is given by <span class="math display">K(t)
+= a\,\kappa(s), \qquad t = s - b\,\kappa(s) .</span> Here <span class="math inline">\kappa'(0) = 1/(1 - \beta)</span> and <span class="math inline">\kappa''(0) = 1/(1 - \beta)^2</span>.
+Differentiation at <span class="math inline">t = 0</span>, for <span class="math inline">b + \beta &lt; 1</span>, gives <span class="math display">E(Y) = \frac{a}{1 - b - \beta} = \mu, \qquad
+\mathrm{Var}(Y) = \frac{a(1 - \beta)}{(1 - b - \beta)^3} =
+\phi\mu,</span> with <span class="math inline">\phi = (1 - \beta)/(1 - b
+- \beta)^2</span>. The index <span class="math inline">\phi</span> does
+not depend on <span class="math inline">a</span>, and <span class="math inline">K</span> is proportional to <span class="math inline">a</span>, that is, to <span class="math inline">\mu</span>. Hence the sum of independent LKD counts
+with the same <code>phi</code> and <code>beta</code> is an LKD with the
+sum of the means. If the counts of disjoint periods are independent,
+<code>mu</code> can therefore be proportional to the length of the
+observation period, with constant <code>phi</code> and
+<code>beta</code>. The third cumulant shows what <code>beta</code> does,
+<span class="math display">\kappa_3 = \mu\phi \left\{3\phi -
+\sqrt{\phi\,\left(4 + \frac{\beta^2}{1 - \beta}\right)}
+\right\} .</span> At a fixed mean and variance the skewness is largest
+for the generalized Poisson and smallest for the negative binomial. At
+the dispersion of the articles the probabilities below differ little
+between the three shapes, so the data say little about
+<code>beta</code>.</p>
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fl">0</span><span class="op">:</span><span class="fl">500</span></span>
+<span><span class="va">shape</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">sapply</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>gen.poisson <span class="op">=</span> <span class="fl">0</span>, lkd <span class="op">=</span> <span class="fl">0.3</span>, neg.binomial <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span>, <span class="kw">function</span><span class="op">(</span><span class="va">beta</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">y</span>, mu <span class="op">=</span> <span class="fl">1.7</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="va">beta</span><span class="op">)</span></span>
+<span>  <span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">y</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span></span>
+<span>  <span class="va">third</span> <span class="op">&lt;-</span> <span class="fl">1.7</span> <span class="op">*</span> <span class="fl">2</span> <span class="op">*</span> <span class="op">(</span><span class="fl">3</span> <span class="op">*</span> <span class="fl">2</span> <span class="op">-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fl">2</span> <span class="op">*</span> <span class="op">(</span><span class="fl">4</span> <span class="op">+</span> <span class="va">beta</span><span class="op">^</span><span class="fl">2</span> <span class="op">/</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>third.cumulant <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="op">(</span><span class="va">y</span> <span class="op">-</span> <span class="va">m</span><span class="op">)</span><span class="op">^</span><span class="fl">3</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span>, formula <span class="op">=</span> <span class="va">third</span>,</span>
+<span>    zero <span class="op">=</span> <span class="va">f</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span>, above.10 <span class="op">=</span> <span class="fu"><a href="../reference/lkd.html">plkd</a></span><span class="op">(</span><span class="fl">10</span>, <span class="fl">1.7</span>, <span class="fl">2</span>, <span class="va">beta</span>, lower.tail <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">}</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">shape</span>, <span class="fl">4</span><span class="op">)</span></span>
+<span><span class="co">#&gt;                gen.poisson     lkd neg.binomial</span></span>
+<span><span class="co">#&gt; third.cumulant     10.7833 10.6300      10.2000</span></span>
+<span><span class="co">#&gt; formula            10.7833 10.6300      10.2000</span></span>
+<span><span class="co">#&gt; zero                0.3006  0.3025       0.3078</span></span>
+<span><span class="co">#&gt; above.10            0.0023  0.0023       0.0020</span></span></code></pre></div>
+<p>The third cumulant contains <code>beta</code> only through
+<code>beta^2 / (1 - beta)</code>, which is the same for
+<code>beta</code> and for <code>-beta / (1 - beta)</code>. The whole
+distribution has this symmetry. Let <span class="math inline">z^* = (1 -
+\beta) z/(1 - \beta z)</span> and <span class="math inline">\beta^* =
+-\beta/(1 - \beta)</span>. Then <span class="math inline">(1 -
+\beta^*)/(1 - \beta^* z^*) = \{(1 - \beta)/(1 - \beta z)\}^{-1}</span>,
+and with <span class="math inline">a^* = a/(1 - \beta)</span> and <span class="math inline">b^* = (b + \beta)/(1 - \beta)</span> the pairs <span class="math inline">(f, g)</span> and <span class="math inline">(f^*,
+g^*)</span> satisfy <span class="math inline">f^*(z^*) = f(z)</span> and
+<span class="math inline">z^*/g^*(z^*) = z/g(z) = u</span>. Two
+different expansions thus have the same <span class="math inline">f(z(u))</span> and the same probabilities, and
+<code>mu</code> and <code>phi</code> do not change. An analysis can use
+<code>0 &lt;= beta &lt; 1</code> only.</p>
 </div>
 <div class="section level2">
 <h2 id="extra-zeros">Extra zeros<a class="anchor" aria-label="anchor" href="#extra-zeros"></a>
 </h2>
-<p>The zero-inflated form mixes a point mass at zero, with probability
-<code>pi</code>, and the LKD.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/zilkd.html">dzilkd</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span>, pi <span class="op">=</span> <span class="fl">0.2</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 0.29697898 0.15130936 0.15240843 0.12628603 0.09378688</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span>
-<span><span class="va">x</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/zilkd.html">rzilkd</a></span><span class="op">(</span><span class="fl">1000</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span>, pi <span class="op">=</span> <span class="fl">0.2</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>zeros <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">x</span> <span class="op">==</span> <span class="fl">0</span><span class="op">)</span>, expected <span class="op">=</span> <span class="fu"><a href="../reference/zilkd.html">dzilkd</a></span><span class="op">(</span><span class="fl">0</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span>, pi <span class="op">=</span> <span class="fl">0.2</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;    zeros expected </span></span>
-<span><span class="co">#&gt; 0.294000 0.296979</span></span></code></pre></div>
+<p>This section asks whether zeros need a mechanism of their own. The
+zero-inflated form <code><a href="../reference/zilkd.html">dzilkd()</a></code> is a mixture: the count is zero
+with probability <code>pi</code> and otherwise follows the LKD. The
+trips are a natural candidate, as 63% of the boat owners report
+none.</p>
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit_trips</span> <span class="op">&lt;-</span> <span class="fu">candidates</span><span class="op">(</span><span class="va">trips</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">fit_trips</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="co">#&gt;                mu   phi beta    b  pi   logLik     AIC</span></span>
+<span><span class="co">#&gt; poisson      2.24  1.00 0.00 0.00 0.0 -2801.38 5604.76</span></span>
+<span><span class="co">#&gt; gen.poisson  2.24 22.56 0.00 0.79 0.0 -1066.99 2137.99</span></span>
+<span><span class="co">#&gt; neg.binomial 2.24 14.08 0.93 0.00 0.0 -1064.72 2133.44</span></span>
+<span><span class="co">#&gt; lkd          2.24 16.67 0.88 0.04 0.0 -1063.51 2133.02</span></span>
+<span><span class="co">#&gt; zero.infl.gp 3.73 15.65 0.00 0.75 0.4 -1063.08 2132.16</span></span>
+<span><span class="co">#&gt; zero.infl.nb 2.24 14.08 0.93 0.00 0.0 -1064.72 2135.44</span></span>
+<span><span class="va">lkd</span> <span class="op">&lt;-</span> <span class="va">fit_trips</span><span class="op">[</span><span class="st">"lkd"</span>, <span class="op">]</span></span>
+<span><span class="va">count</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">9</span>, <span class="fl">10</span>, <span class="fl">15</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span><span class="va">count</span>, observed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/tabulate.html" class="external-link">tabulate</a></span><span class="op">(</span><span class="va">trips</span><span class="op">)</span><span class="op">[</span><span class="va">count</span><span class="op">]</span>,</span>
+<span>      expected <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">trips</span><span class="op">)</span> <span class="op">*</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">count</span>, <span class="va">lkd</span><span class="op">[[</span><span class="st">"mu"</span><span class="op">]</span><span class="op">]</span>, <span class="va">lkd</span><span class="op">[[</span><span class="st">"phi"</span><span class="op">]</span><span class="op">]</span>, <span class="va">lkd</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span>, <span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt;          [,1] [,2] [,3]</span></span>
+<span><span class="co">#&gt; count     9.0 10.0 15.0</span></span>
+<span><span class="co">#&gt; observed  1.0 13.0 14.0</span></span>
+<span><span class="co">#&gt; expected  5.8  4.9  2.4</span></span>
+<span><span class="fu">fit_lkd</span><span class="op">(</span><span class="va">trips</span><span class="op">[</span><span class="va">trips</span> <span class="op">&lt;</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="va">trips</span><span class="op">)</span><span class="op">]</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>share <span class="op">=</span> <span class="fl">0</span>, pi <span class="op">=</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="st">"phi"</span><span class="op">]</span>  <span class="co"># without the largest count</span></span>
+<span><span class="co">#&gt;      phi </span></span>
+<span><span class="co">#&gt; 20.02846</span></span></code></pre></div>
+<p>The answer depends on the distribution of the other counts. With the
+generalized Poisson, extra zeros improve the log-likelihood by about 4
+units, and <code>pi</code> is estimated as 0.40. With the negative
+binomial <code>pi</code> is estimated as 0. The LKD without extra zeros
+is within half a unit of the zero-inflated generalized Poisson, with the
+same number of parameters, and the AIC values of these two and of the
+negative binomial differ by less than 1.5. The shape and the extra zeros
+explain the same feature of the data, so a positive <code>pi</code>
+under one distribution is not evidence of a separate group. The value
+<code>pi = 0</code> is on the edge of its range, so the usual
+chi-squared limit does not hold for its likelihood ratio test. When
+<code>pi</code> is positive, the mean of the counts is
+<code>(1 - pi) * mu</code>. The LKD misses the heaps at 10 and 15 trips,
+which look like rounded answers. The largest answer alone, 88 trips,
+raises <code>phi</code> of the generalized Poisson from 20.0 to
+22.6.</p>
+</div>
+<div class="section level2">
+<h2 id="counts-that-vary-less-than-a-poisson">Counts that vary less than a Poisson<a class="anchor" aria-label="anchor" href="#counts-that-vary-less-than-a-poisson"></a>
+</h2>
+<p>This section treats the eruptions, whose index is about 0.2. The
+derivation above requires <span class="math inline">b \ge 0</span>,
+which means <code>phi &gt;= 1 / (1 - beta)</code>, so with those two
+generating functions the index is at least 1. For a smaller
+<code>phi</code> the value of <code>b</code> is negative and the factors
+of the mass function are positive only up to a last count. The argument
+<code>truncate = TRUE</code> divides the values by their sum over this
+finite support. The process has no meaning there; the distribution is a
+flexible description. The sample mean and index are used as
+parameters.</p>
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">mu</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">eruptions</span><span class="op">)</span></span>
+<span><span class="va">phi</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/cor.html" class="external-link">var</a></span><span class="op">(</span><span class="va">eruptions</span><span class="op">)</span> <span class="op">/</span> <span class="va">mu</span></span>
+<span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fl">0</span><span class="op">:</span><span class="fu"><a href="../reference/lkd_support.html">lkd_support_end</a></span><span class="op">(</span><span class="va">mu</span>, <span class="va">phi</span><span class="op">)</span></span>
+<span><span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">mu</span>, <span class="va">phi</span>, truncate <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">y</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>last.count <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, mu <span class="op">=</span> <span class="va">mu</span>, mean <span class="op">=</span> <span class="va">m</span>, phi <span class="op">=</span> <span class="va">phi</span>, index <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="op">(</span><span class="va">y</span> <span class="op">-</span> <span class="va">m</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span> <span class="op">/</span> <span class="va">m</span><span class="op">)</span>, <span class="fl">3</span><span class="op">)</span></span>
+<span><span class="co">#&gt; last.count         mu       mean        phi      index </span></span>
+<span><span class="co">#&gt;      5.000      3.200      3.198      0.210      0.209</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>lkd <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">eruptions</span>, <span class="va">mu</span>, <span class="va">phi</span>, truncate <span class="op">=</span> <span class="cn">TRUE</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  poisson <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Poisson.html" class="external-link">dpois</a></span><span class="op">(</span><span class="va">eruptions</span>, <span class="va">mu</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt;       lkd   poisson </span></span>
+<span><span class="co">#&gt; -73.88584 -96.93776</span></span>
+<span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">eruptions</span><span class="op">)</span></span>
+<span><span class="va">old</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/graphics/par.html" class="external-link">par</a></span><span class="op">(</span>mar <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">4</span>, <span class="fl">4</span>, <span class="fl">1</span>, <span class="fl">0.5</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">9</span>, <span class="fu"><a href="https://rdrr.io/r/base/tabulate.html" class="external-link">tabulate</a></span><span class="op">(</span><span class="va">eruptions</span> <span class="op">+</span> <span class="fl">1</span>, nbins <span class="op">=</span> <span class="fl">10</span><span class="op">)</span>, type <span class="op">=</span> <span class="st">"h"</span>, lwd <span class="op">=</span> <span class="fl">8</span>, lend <span class="op">=</span> <span class="fl">1</span>, col <span class="op">=</span> <span class="st">"grey75"</span>,</span>
+<span>     ylim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">30</span><span class="op">)</span>, xlab <span class="op">=</span> <span class="st">"long eruptions in six hours"</span>, ylab <span class="op">=</span> <span class="st">"number of windows"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/matplot.html" class="external-link">matlines</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">9</span>, <span class="va">n</span> <span class="op">*</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">9</span>, <span class="va">mu</span>, <span class="va">phi</span>, truncate <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/stats/Poisson.html" class="external-link">dpois</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">9</span>, <span class="va">mu</span><span class="op">)</span><span class="op">)</span>, type <span class="op">=</span> <span class="st">"b"</span>,</span>
+<span>         pch <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">16</span>, <span class="fl">17</span><span class="op">)</span>, lty <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">3</span><span class="op">)</span>, col <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"#0072B2"</span>, <span class="st">"#D55E00"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/legend.html" class="external-link">legend</a></span><span class="op">(</span><span class="st">"topright"</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"truncated LKD"</span>, <span class="st">"Poisson"</span><span class="op">)</span>, pch <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">16</span>, <span class="fl">17</span><span class="op">)</span>, lty <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">3</span><span class="op">)</span>,</span>
+<span>       col <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"#0072B2"</span>, <span class="st">"#D55E00"</span><span class="op">)</span>, bty <span class="op">=</span> <span class="st">"n"</span><span class="op">)</span></span></code></pre></div>
+<p><img src="lagrangedist_files/figure-html/unnamed-chunk-12-1.png" class="r-plt" alt="Observed numbers of six-hour windows with 0 to 9 long eruptions, close to the truncated LKD and much narrower than the Poisson" width="672"></p>
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/par.html" class="external-link">par</a></span><span class="op">(</span><span class="va">old</span><span class="op">)</span></span></code></pre></div>
+<p>Long eruptions recur too regularly for a Poisson. In the truncated
+distribution <code>mu</code> and <code>phi</code> are parameters, not
+the exact mean and index. The two are close here, but the difference can
+be large when <code>mu</code> or <code>phi</code> is small, so the mean
+and the index should be computed from the probabilities, as above.
+Without <code>truncate = TRUE</code> the functions return the values of
+the formula, which need not add to one, and give a warning.</p>
 </div>
 <div class="section level2">
 <h2 id="numbers-of-successes">Numbers of successes<a class="anchor" aria-label="anchor" href="#numbers-of-successes"></a>
 </h2>
-<p>The quasi-Polya distribution of type II describes a number of
-successes out of <code>size</code>, with mean <code>size * prob</code>
-for all admissible values of its dispersion parameters <code>s</code>
-and <code>r</code>. The binomial has both equal to 0, the quasi-binomial
-of type II has only <code>r</code> equal to 0, and the beta-binomial has
-<code>s = 0</code> and a positive <code>r</code>. With <code>r</code>
-equal to 0, negative values of <code>s</code> give underdispersion.</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">moments</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">f</span>, <span class="va">y</span> <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_along</a></span><span class="op">(</span><span class="va">f</span><span class="op">)</span> <span class="op">-</span> <span class="fl">1</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="va">m</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">y</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span></span>
-<span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>mean <span class="op">=</span> <span class="va">m</span>, variance <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="op">(</span><span class="va">y</span> <span class="op">-</span> <span class="va">m</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span> <span class="op">*</span> <span class="va">f</span><span class="op">)</span><span class="op">)</span></span>
+<p>This section treats counts out of a known <code>size</code>. The
+quasi-Polya distribution of type II (QPD-II) follows from the LKD by
+conditioning. Let <span class="math inline">Y_1</span> and <span class="math inline">Y_2</span> be independent LKD counts with parameters
+<span class="math inline">(a_1, b, \beta)</span> and <span class="math inline">(a_2, b, \beta)</span>. Their sum is an LKD with
+<span class="math inline">a_1 + a_2</span>. Dividing the product of the
+two mass functions by that of the sum shows that, given <span class="math inline">Y_1 + Y_2 = n</span>, the count <span class="math inline">Y_1</span> is QPD-II with size <span class="math inline">n</span> and <span class="math display">p =
+\frac{a_1}{a_1 + a_2} = \frac{\mu_1}{\mu_1 + \mu_2}, \qquad
+s = \frac{b}{a_1 + a_2}, \qquad r = \frac{\beta}{a_1 + a_2} .</span> Two
+Poisson counts give the binomial, two generalized Poisson counts the
+quasi-binomial of type II (<span class="math inline">r = 0</span>), and
+two negative binomials with a common <span class="math inline">\beta</span> the beta-binomial (<span class="math inline">s = 0</span>). The check below uses two counts with
+means 1 and 2.</p>
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">phi</span> <span class="op">&lt;-</span> <span class="fl">2</span>; <span class="va">beta</span> <span class="op">&lt;-</span> <span class="fl">0.3</span></span>
+<span><span class="va">w</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span><span class="op">)</span> <span class="op">/</span> <span class="va">phi</span><span class="op">)</span></span>
+<span><span class="va">split</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">6</span>, <span class="fl">1</span>, <span class="va">phi</span>, <span class="va">beta</span><span class="op">)</span> <span class="op">*</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">6</span><span class="op">:</span><span class="fl">0</span>, <span class="fl">2</span>, <span class="va">phi</span>, <span class="va">beta</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">6</span>, <span class="fl">3</span>, <span class="va">phi</span>, <span class="va">beta</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/all.equal.html" class="external-link">all.equal</a></span><span class="op">(</span><span class="va">split</span>, <span class="fu"><a href="../reference/qpd2.html">dqpd2</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">6</span>, <span class="fl">6</span>, <span class="fl">1</span> <span class="op">/</span> <span class="fl">3</span>, s <span class="op">=</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span> <span class="op">-</span> <span class="va">w</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">3</span> <span class="op">*</span> <span class="va">w</span><span class="op">)</span>, r <span class="op">=</span> <span class="va">beta</span> <span class="op">/</span> <span class="op">(</span><span class="fl">3</span> <span class="op">*</span> <span class="va">w</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
+<p>The construction also explains the mean. If <span class="math inline">p</span> is a fraction <span class="math inline">k/m</span>, the total <span class="math inline">n</span> is a sum of <span class="math inline">m</span> independent parts with equal distributions,
+of which <span class="math inline">Y_1</span> contains <span class="math inline">k</span>. By symmetry each part has the conditional
+mean <span class="math inline">n/m</span>, so <span class="math inline">E(Y_1 \mid n) = n k/m = n p</span>, whatever <span class="math inline">s</span> and <span class="math inline">r</span> are.
+The mean is a rational function of the three parameters, so the result
+extends to every admissible value, negative ones included. The symmetry
+of <code>beta</code> becomes that of <code>(s, r)</code> and
+<code>(s + r, -r)</code>, which give the same distribution.</p>
+<p>The data frame <code>bacteria</code> of the package MASS has up to
+five tests of each of 50 children for <em>H. influenzae</em>. The count
+is the number of positive tests of a child, and the size is the number
+of tests. Do tests of the same child resemble each other? The children
+received a drug or a placebo and were tested over 11 weeks. One
+probability for all tests ignores both. The ratio below is the Pearson
+statistic over its degrees of freedom, about 1 for binomial counts.</p>
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">positive</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/vector.html" class="external-link">as.vector</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tapply.html" class="external-link">tapply</a></span><span class="op">(</span><span class="fu">MASS</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/pkg/MASS/man/bacteria.html" class="external-link">bacteria</a></span><span class="op">$</span><span class="va">y</span> <span class="op">==</span> <span class="st">"y"</span>, <span class="fu">MASS</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/pkg/MASS/man/bacteria.html" class="external-link">bacteria</a></span><span class="op">$</span><span class="va">ID</span>, <span class="va">sum</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">tests</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/vector.html" class="external-link">as.vector</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tapply.html" class="external-link">tapply</a></span><span class="op">(</span><span class="fu">MASS</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/pkg/MASS/man/bacteria.html" class="external-link">bacteria</a></span><span class="op">$</span><span class="va">y</span>, <span class="fu">MASS</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/pkg/MASS/man/bacteria.html" class="external-link">bacteria</a></span><span class="op">$</span><span class="va">ID</span>, <span class="va">length</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">p</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">positive</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">tests</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>prob <span class="op">=</span> <span class="va">p</span>, ratio <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="op">(</span><span class="va">positive</span> <span class="op">-</span> <span class="va">tests</span> <span class="op">*</span> <span class="va">p</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span> <span class="op">/</span> <span class="op">(</span><span class="va">tests</span> <span class="op">*</span> <span class="va">p</span> <span class="op">*</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">p</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">tests</span><span class="op">)</span> <span class="op">-</span> <span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt;      prob     ratio </span></span>
+<span><span class="co">#&gt; 0.8045455 1.5524433</span></span>
+<span></span>
+<span><span class="co"># One dispersion parameter, s or r, kept positive; near 0 the binomial is enough</span></span>
+<span><span class="va">fit_one</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">density</span>, <span class="va">y</span>, <span class="va">size</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">nll</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/density.html" class="external-link">density</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">size</span>, <span class="fu"><a href="https://rdrr.io/r/stats/Logistic.html" class="external-link">plogis</a></span><span class="op">(</span><span class="va">th</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">th</span><span class="op">[</span><span class="fl">2</span><span class="op">]</span><span class="op">)</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="va">runs</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">4</span>, <span class="op">-</span><span class="fl">1</span><span class="op">)</span>, <span class="kw">function</span><span class="op">(</span><span class="va">l</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/stats/optim.html" class="external-link">optim</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Logistic.html" class="external-link">qlogis</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">size</span><span class="op">)</span><span class="op">)</span>, <span class="va">l</span><span class="op">)</span>, <span class="va">nll</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="va">best</span> <span class="op">&lt;-</span> <span class="va">runs</span><span class="op">[[</span><span class="fu"><a href="https://rdrr.io/r/base/which.min.html" class="external-link">which.min</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">runs</span>, <span class="va">`[[`</span>, <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span>, <span class="st">"value"</span><span class="op">)</span><span class="op">)</span><span class="op">]</span><span class="op">]</span></span>
+<span>  <span class="kw">if</span> <span class="op">(</span><span class="va">best</span><span class="op">$</span><span class="va">convergence</span> <span class="op">!=</span> <span class="fl">0</span><span class="op">)</span> <span class="kw"><a href="https://rdrr.io/r/base/warning.html" class="external-link">warning</a></span><span class="op">(</span><span class="st">"optim did not converge"</span><span class="op">)</span></span>
+<span>  <span class="va">prob</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/Logistic.html" class="external-link">plogis</a></span><span class="op">(</span><span class="va">best</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>prob <span class="op">=</span> <span class="va">prob</span>, dispersion <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">best</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="fl">2</span><span class="op">]</span><span class="op">)</span>, logLik <span class="op">=</span> <span class="op">-</span><span class="va">best</span><span class="op">$</span><span class="va">value</span>,</span>
+<span>    all.positive <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/density.html" class="external-link">density</a></span><span class="op">(</span><span class="va">size</span>, <span class="va">size</span>, <span class="va">prob</span>, <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">best</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="fl">2</span><span class="op">]</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>binomial <span class="op">=</span> <span class="fu">moments</span><span class="op">(</span><span class="fu"><a href="../reference/qpd2.html">dqpd2</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">10</span>, <span class="fl">10</span>, <span class="fl">0.3</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>      underdispersed <span class="op">=</span> <span class="fu">moments</span><span class="op">(</span><span class="fu"><a href="../reference/qbd2.html">dqbd2</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">10</span>, <span class="fl">10</span>, <span class="fl">0.3</span>, s <span class="op">=</span> <span class="op">-</span><span class="fl">0.02</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>      quasi.binomial <span class="op">=</span> <span class="fu">moments</span><span class="op">(</span><span class="fu"><a href="../reference/qbd2.html">dqbd2</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">10</span>, <span class="fl">10</span>, <span class="fl">0.3</span>, s <span class="op">=</span> <span class="fl">0.05</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>      beta.binomial <span class="op">=</span> <span class="fu">moments</span><span class="op">(</span><span class="fu"><a href="../reference/qpd2.html">dqpd2</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">10</span>, <span class="fl">10</span>, <span class="fl">0.3</span>, r <span class="op">=</span> <span class="fl">0.05</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>      quasi.polya <span class="op">=</span> <span class="fu">moments</span><span class="op">(</span><span class="fu"><a href="../reference/qpd2.html">dqpd2</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">10</span>, <span class="fl">10</span>, <span class="fl">0.3</span>, s <span class="op">=</span> <span class="fl">0.05</span>, r <span class="op">=</span> <span class="fl">0.02</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;                mean variance</span></span>
-<span><span class="co">#&gt; binomial          3 2.100000</span></span>
-<span><span class="co">#&gt; underdispersed    3 1.383092</span></span>
-<span><span class="co">#&gt; quasi.binomial    3 4.069210</span></span>
-<span><span class="co">#&gt; beta.binomial     3 3.000000</span></span>
-<span><span class="co">#&gt; quasi.polya       3 4.449528</span></span></code></pre></div>
-<p>Parameters outside the admissible space, which the help page gives in
-full, return <code>NaN</code> with a warning.</p>
+<span><span class="va">beta_binomial</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span>, <span class="va">size</span>, <span class="va">prob</span>, <span class="va">r</span>, <span class="va">...</span><span class="op">)</span> <span class="fu"><a href="../reference/qpd2.html">dqpd2</a></span><span class="op">(</span><span class="va">x</span>, <span class="va">size</span>, <span class="va">prob</span>, r <span class="op">=</span> <span class="va">r</span>, <span class="va">...</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>binomial <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">p</span>, <span class="fl">0</span>, <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Binomial.html" class="external-link">dbinom</a></span><span class="op">(</span><span class="va">positive</span>, <span class="va">tests</span>, <span class="va">p</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>                         <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Binomial.html" class="external-link">dbinom</a></span><span class="op">(</span><span class="va">tests</span>, <span class="va">tests</span>, <span class="va">p</span><span class="op">)</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>            quasi.binomial <span class="op">=</span> <span class="fu">fit_one</span><span class="op">(</span><span class="va">dqbd2</span>, <span class="va">positive</span>, <span class="va">tests</span><span class="op">)</span>,</span>
+<span>            beta.binomial <span class="op">=</span> <span class="fu">fit_one</span><span class="op">(</span><span class="va">beta_binomial</span>, <span class="va">positive</span>, <span class="va">tests</span><span class="op">)</span><span class="op">)</span>, <span class="fl">3</span><span class="op">)</span></span>
+<span><span class="co">#&gt;                 prob dispersion  logLik all.positive</span></span>
+<span><span class="co">#&gt; binomial       0.805      0.000 -65.778       19.605</span></span>
+<span><span class="co">#&gt; quasi.binomial 0.806      0.097 -61.995       24.854</span></span>
+<span><span class="co">#&gt; beta.binomial  0.806      0.216 -61.870       25.024</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">positive</span> <span class="op">==</span> <span class="va">tests</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 26</span></span></code></pre></div>
+<p>One more parameter gains almost 4 log-likelihood units, so tests of
+the same child do seem to resemble each other, in part perhaps because
+of the treatment. The binomial expects about 20 children with only
+positive tests, both alternatives expect 25, and 26 were observed. The
+two alternatives fit equally well, so the choice rests on
+interpretation. In the beta-binomial two tests of a child have the
+correlation <span class="math inline">r/(1 + r)</span>, whatever the
+number of tests. In the quasi-binomial the correlation implied by one
+value of <code>s</code> depends on the size. With sizes that differ, as
+here, the beta-binomial is easier to interpret.</p>
 </div>
 <div class="section level2">
-<h2 id="fitting-by-maximum-likelihood">Fitting by maximum likelihood<a class="anchor" aria-label="anchor" href="#fitting-by-maximum-likelihood"></a>
+<h2 id="using-your-own-counts">Using your own counts<a class="anchor" aria-label="anchor" href="#using-your-own-counts"></a>
 </h2>
-<p>The densities can be passed to an optimizer. The example fits the LKD
-to the yearly numbers of important discoveries, with <code>phi</code>
-above its minimum. The estimate of <code>beta</code> is at the lower
-limit 0, the generalized Poisson distribution.</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/integer.html" class="external-link">as.integer</a></span><span class="op">(</span><span class="fu">datasets</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/r/datasets/discoveries.html" class="external-link">discoveries</a></span><span class="op">)</span></span>
-<span><span class="va">par_lkd</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>mu <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">th</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span><span class="op">)</span>, phi <span class="op">=</span> <span class="op">(</span><span class="fl">1</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">th</span><span class="op">[</span><span class="fl">2</span><span class="op">]</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">th</span><span class="op">[</span><span class="fl">3</span><span class="op">]</span><span class="op">)</span>, beta <span class="op">=</span> <span class="va">th</span><span class="op">[</span><span class="fl">3</span><span class="op">]</span><span class="op">)</span></span>
-<span><span class="op">}</span></span>
-<span><span class="va">nll</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="va">p</span> <span class="op">&lt;-</span> <span class="fu">par_lkd</span><span class="op">(</span><span class="va">th</span><span class="op">)</span></span>
-<span>  <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">p</span><span class="op">[[</span><span class="st">"mu"</span><span class="op">]</span><span class="op">]</span>, <span class="va">p</span><span class="op">[[</span><span class="st">"phi"</span><span class="op">]</span><span class="op">]</span>, <span class="va">p</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="op">}</span></span>
-<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/optim.html" class="external-link">optim</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">log</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">)</span>, <span class="fl">0</span>, <span class="fl">0.2</span><span class="op">)</span>, <span class="va">nll</span>, method <span class="op">=</span> <span class="st">"L-BFGS-B"</span>,</span>
-<span>             lower <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="cn">Inf</span>, <span class="op">-</span><span class="cn">Inf</span>, <span class="fl">0</span><span class="op">)</span>, upper <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="cn">Inf</span>, <span class="cn">Inf</span>, <span class="fl">0.95</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu">par_lkd</span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">par</span><span class="op">)</span>, <span class="fl">3</span><span class="op">)</span></span>
-<span><span class="co">#&gt;    mu   phi  beta </span></span>
-<span><span class="co">#&gt; 3.100 1.581 0.000</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>lkd <span class="op">=</span> <span class="op">-</span><span class="va">fit</span><span class="op">$</span><span class="va">value</span>, poisson <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Poisson.html" class="external-link">dpois</a></span><span class="op">(</span><span class="va">y</span>, <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;       lkd   poisson </span></span>
-<span><span class="co">#&gt; -210.7118 -216.8457</span></span></code></pre></div>
-<p>Packages with a likelihood of their own can call the C++ headers,
-which also give the derivatives of the log mass functions; see
-<code><a href="../reference/lagrangedist-package.html">?lagrangedist</a></code>.</p>
+<p>This section collects the steps for other data. Remove missing
+values, with <code>y[!is.na(y)]</code>, and run <code>describe()</code>.
+If the index is above 1, run <code>candidates()</code>, which stops for
+a smaller index and warns when <code>phi</code> is at its minimum or at
+a bound of the search. If the index is clearly below 1, use the
+truncated form. The sample mean and index serve as parameters only if
+all counts are within its support. The likelihood is maximized by
+<code>fit_reg(glm(y ~ 1, poisson), trunc_lkd)</code>, with the functions
+of <code><a href="../articles/fitting-counts.html">vignette("fitting-counts")</a></code>.</p>
+<p>If the counts have a bound known in advance, compute the Pearson
+ratio and, when it is above 1, use <code>fit_one()</code>. When it is
+below 1, <code>s</code> has to be negative, within the limits given in
+<code><a href="../reference/qbd2.html">?dqbd2</a></code>. The section on seeds of the same vignette has the
+model <code>qbd2</code> for this case, fitted with
+<code>fit_reg(glm(cbind(y, size - y) ~ 1, binomial), qbd2)</code>. Look
+at the frequencies and at the tail on the log scale, not only at the
+AIC, because the best candidate can still be inadequate. When covariates
+are available, replace the <code>1</code> in these formulas by them.</p>
 </div>
 <div class="section level2">
-<h2 id="reference">Reference<a class="anchor" aria-label="anchor" href="#reference"></a>
+<h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>
 </h2>
 <p>Consul, P. C. and Famoye, F. (2006). <em>Lagrangian Probability
 Distributions</em>. Birkhäuser, Boston. <a href="https://doi.org/10.1007/0-8176-4477-6" class="external-link">doi:10.1007/0-8176-4477-6</a></p>
+<p>The data sets are documented in the help pages
+<code>PhDPublications</code> and <code>RecreationDemand</code> of the
+package AER and <code>geyser</code> and <code>bacteria</code> of the
+package MASS.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

@@ -76,455 +76,581 @@
 
     
     
-<p>A package with a likelihood of its own, such as a regression, a
-mixture or a model with random effects, evaluates a log mass function
-and its derivatives many times. The headers of lagrangedist provide both
-as scalar C++ functions. This vignette builds one example with them: a
-regression for overdispersed counts, with its gradient and Hessian,
-fitted from R. It then shows what changes when the distribution is
-truncated, and how the derivatives of the bounded distributions are
-used. The distributions are introduced in
-<code><a href="../articles/lagrangedist.html">vignette("lagrangedist")</a></code>, and <code><a href="../reference/lagrangedist-package.html">?lagrangedist</a></code>
-lists the functions of the interface.</p>
+<p>How much more often does a person in poor health visit a physician,
+and how sure can we be? This vignette answers with a regression whose
+likelihood is written in C++. The headers of lagrangedist provide the
+log mass functions and their derivatives as scalar C++ functions, for
+authors of packages and for analyses that repeat a fit many times. An
+analyst can start at the data. Regressions fitted from R alone are in
+<code><a href="../articles/fitting-counts.html">vignette("fitting-counts")</a></code>, the distributions are
+introduced in <code><a href="../articles/lagrangedist.html">vignette("lagrangedist")</a></code>, and
+<code><a href="../reference/lagrangedist-package.html">?lagrangedist</a></code> lists the functions of the interface.</p>
 <div class="section level2">
 <h2 id="setting-up-the-package">Setting up the package<a class="anchor" aria-label="anchor" href="#setting-up-the-package"></a>
 </h2>
 <p>The headers are found through <code>LinkingTo</code>, so lagrangedist
-must be installed when the package is compiled. They use the C++17
-standard, Rcpp and RcppArmadillo, and need the LAPACK and BLAS
-libraries. For a package called <code>mypkg</code>, the file
-<code>DESCRIPTION</code> contains these fields.</p>
-<pre><code>Imports: Rcpp
+must be installed when the package is compiled. They need C++17, Rcpp,
+RcppArmadillo and the LAPACK and BLAS libraries. For a package called
+<code>mypkg</code>, these lines go to the files named in the comments;
+<code>src/Makevars.win</code> has the same line as
+<code>src/Makevars</code>.</p>
+<pre><code># DESCRIPTION
+Imports: Rcpp
 LinkingTo: Rcpp, RcppArmadillo, lagrangedist
-SystemRequirements: C++17</code></pre>
-<p>The file <code>NAMESPACE</code> loads the compiled code and imports
-one function of Rcpp, so that Rcpp is loaded first. Add an
-<code>export()</code> line for each function that users call.</p>
-<pre><code><span><span class="fu">useDynLib</span><span class="op">(</span><span class="va">mypkg</span>, .registration <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="fu">importFrom</span><span class="op">(</span><span class="va">Rcpp</span>, <span class="va">sourceCpp</span><span class="op">)</span></span>
-<span><span class="fu">export</span><span class="op">(</span><span class="va">lkd_nll</span><span class="op">)</span></span></code></pre>
-<p>The files <code>src/Makevars</code> and <code>src/Makevars.win</code>
-have the same line.</p>
-<pre><code>PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)</code></pre>
-<p>The C++ code goes to a file in <code>src</code>, such as
+SystemRequirements: C++17
+
+# NAMESPACE, with one export() for each function that users call
+useDynLib(mypkg, .registration = TRUE)
+importFrom(Rcpp, sourceCpp)
+export(lkd_nll)
+
+# src/Makevars
+PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)</code></pre>
+<p>The import from Rcpp makes sure that Rcpp is loaded first. The C++
+code goes to a file in <code>src</code>, such as
 <code>src/likelihood.cpp</code>, and
-<code><a href="https://rdrr.io/pkg/Rcpp/man/compileAttributes.html" class="external-link">Rcpp::compileAttributes()</a></code>, called in the package directory,
-writes the R functions for everything marked <code>Rcpp::export</code>.
-Run it again when a signature changes.</p>
+<code><a href="https://rdrr.io/pkg/Rcpp/man/compileAttributes.html" class="external-link">Rcpp::compileAttributes()</a></code>, called in the package directory
+after each change of a signature, writes the R functions for everything
+marked <code>Rcpp::export</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="the-c-code">The C++ code<a class="anchor" aria-label="anchor" href="#the-c-code"></a>
 </h2>
 <p>This section has all the C++ code of the vignette. The two attributes
-at the top are for <code><a href="https://rdrr.io/pkg/Rcpp/man/sourceCpp.html" class="external-link">Rcpp::sourceCpp()</a></code>, which compiles the
-file here; in a package the fields above do their work. The function
-<code>lkd_nll()</code> is the regression, explained below, and the
-others pass the results of the headers to R. Each one is easier to read
-together with the section that calls it.</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="co">// [[Rcpp::plugins(cpp17)]]</span></span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="co">// [[Rcpp::depends(RcppArmadillo, lagrangedist)]]</span></span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;RcppArmadillo.h&gt;</span></span>
-<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;lagrangedist.h&gt;</span></span>
-<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a></span>
-<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a><span class="kw">namespace</span> lkd <span class="op">=</span> lagrangedist<span class="op">::</span>lkd<span class="op">;</span></span>
-<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a><span class="kw">namespace</span> qpd2 <span class="op">=</span> lagrangedist<span class="op">::</span>qpd2<span class="op">;</span></span>
-<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a></span>
-<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a><span class="co">// Symmetric matrix from its upper triangle, by rows</span></span>
-<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a>arma<span class="op">::</span>mat symmetric<span class="op">(</span><span class="dt">double</span> a<span class="op">,</span> <span class="dt">double</span> b<span class="op">,</span> <span class="dt">double</span> c<span class="op">,</span> <span class="dt">double</span> d<span class="op">,</span> <span class="dt">double</span> e<span class="op">,</span> <span class="dt">double</span> f<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a>  <span class="cf">return</span> arma<span class="op">::</span>mat<span class="op">{{</span>a<span class="op">,</span> b<span class="op">,</span> c<span class="op">},</span> <span class="op">{</span>b<span class="op">,</span> d<span class="op">,</span> e<span class="op">},</span> <span class="op">{</span>c<span class="op">,</span> e<span class="op">,</span> f<span class="op">}};</span></span>
-<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a></span>
-<span id="cb4-14"><a href="#cb4-14" tabindex="-1"></a><span class="co">// Log mass at one count</span></span>
-<span id="cb4-15"><a href="#cb4-15" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
-<span id="cb4-16"><a href="#cb4-16" tabindex="-1"></a><span class="dt">double</span> lkd_logmass<span class="op">(</span><span class="dt">int</span> y<span class="op">,</span> <span class="dt">double</span> mu<span class="op">,</span> <span class="dt">double</span> phi<span class="op">,</span> <span class="dt">double</span> beta<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb4-17"><a href="#cb4-17" tabindex="-1"></a>  <span class="cf">return</span> lkd<span class="op">::</span>logpmf_orth<span class="op">(</span>y<span class="op">,</span> mu<span class="op">,</span> phi<span class="op">,</span> beta<span class="op">);</span></span>
-<span id="cb4-18"><a href="#cb4-18" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb4-19"><a href="#cb4-19" tabindex="-1"></a></span>
-<span id="cb4-20"><a href="#cb4-20" tabindex="-1"></a><span class="co">// Log mass at one count with its derivatives in (mu, phi, beta)</span></span>
-<span id="cb4-21"><a href="#cb4-21" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
-<span id="cb4-22"><a href="#cb4-22" tabindex="-1"></a>Rcpp<span class="op">::</span>List lkd_derivs<span class="op">(</span><span class="dt">int</span> y<span class="op">,</span> <span class="dt">double</span> mu<span class="op">,</span> <span class="dt">double</span> phi<span class="op">,</span> <span class="dt">double</span> beta<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb4-23"><a href="#cb4-23" tabindex="-1"></a>  <span class="at">const</span> lkd<span class="op">::</span>ObsDerivs d <span class="op">=</span> lkd<span class="op">::</span>derivs_orth<span class="op">(</span>y<span class="op">,</span> mu<span class="op">,</span> phi<span class="op">,</span> beta<span class="op">,</span> <span class="dv">2</span><span class="op">);</span></span>
-<span id="cb4-24"><a href="#cb4-24" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>List<span class="op">::</span>create<span class="op">(</span></span>
-<span id="cb4-25"><a href="#cb4-25" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"valid"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>valid<span class="op">,</span></span>
-<span id="cb4-26"><a href="#cb4-26" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"value"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>ll<span class="op">,</span></span>
-<span id="cb4-27"><a href="#cb4-27" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"gradient"</span><span class="op">)</span> <span class="op">=</span> Rcpp<span class="op">::</span>NumericVector<span class="op">::</span>create<span class="op">(</span>d<span class="op">.</span><span class="va">g_mu</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_phi</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_beta</span><span class="op">),</span></span>
-<span id="cb4-28"><a href="#cb4-28" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"hessian"</span><span class="op">)</span> <span class="op">=</span> symmetric<span class="op">(</span>d<span class="op">.</span>h_mumu<span class="op">,</span> d<span class="op">.</span>h_muphi<span class="op">,</span> d<span class="op">.</span>h_mubeta<span class="op">,</span></span>
-<span id="cb4-29"><a href="#cb4-29" tabindex="-1"></a>                                       d<span class="op">.</span>h_phiphi<span class="op">,</span> d<span class="op">.</span>h_phibeta<span class="op">,</span> d<span class="op">.</span>h_betabeta<span class="op">));</span></span>
-<span id="cb4-30"><a href="#cb4-30" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb4-31"><a href="#cb4-31" tabindex="-1"></a></span>
-<span id="cb4-32"><a href="#cb4-32" tabindex="-1"></a><span class="co">// Negative log-likelihood of the regression at theta = (gamma, delta, beta), with</span></span>
-<span id="cb4-33"><a href="#cb4-33" tabindex="-1"></a><span class="co">// mu = exp(X gamma) and phi = (1 + exp(delta)) / (1 - beta)</span></span>
-<span id="cb4-34"><a href="#cb4-34" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
-<span id="cb4-35"><a href="#cb4-35" tabindex="-1"></a>Rcpp<span class="op">::</span>List lkd_nll<span class="op">(</span><span class="at">const</span> arma<span class="op">::</span>vec<span class="op">&amp;</span> theta<span class="op">,</span> <span class="at">const</span> Rcpp<span class="op">::</span>IntegerVector<span class="op">&amp;</span> y<span class="op">,</span></span>
-<span id="cb4-36"><a href="#cb4-36" tabindex="-1"></a>                   <span class="at">const</span> arma<span class="op">::</span>mat<span class="op">&amp;</span> X<span class="op">,</span> <span class="dt">int</span> order<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb4-37"><a href="#cb4-37" tabindex="-1"></a>  <span class="at">const</span> arma<span class="op">::</span>uword n <span class="op">=</span> X<span class="op">.</span>n_rows<span class="op">,</span> k <span class="op">=</span> X<span class="op">.</span>n_cols<span class="op">;</span></span>
-<span id="cb4-38"><a href="#cb4-38" tabindex="-1"></a>  <span class="cf">if</span> <span class="op">(</span>theta<span class="op">.</span>n_elem <span class="op">!=</span> k <span class="op">+</span> <span class="dv">2</span> <span class="op">||</span> <span class="kw">static_cast</span><span class="op">&lt;</span>arma<span class="op">::</span>uword<span class="op">&gt;(</span>y<span class="op">.</span>size<span class="op">())</span> <span class="op">!=</span> n <span class="op">||</span> k <span class="op">==</span> <span class="dv">0</span><span class="op">)</span></span>
-<span id="cb4-39"><a href="#cb4-39" tabindex="-1"></a>    Rcpp<span class="op">::</span>stop<span class="op">(</span><span class="st">"the dimensions of 'theta', 'y' and 'X' do not agree"</span><span class="op">);</span></span>
-<span id="cb4-40"><a href="#cb4-40" tabindex="-1"></a></span>
-<span id="cb4-41"><a href="#cb4-41" tabindex="-1"></a>  <span class="at">const</span> arma<span class="op">::</span>vec eta <span class="op">=</span> X <span class="op">*</span> theta<span class="op">.</span>head<span class="op">(</span>k<span class="op">);</span></span>
-<span id="cb4-42"><a href="#cb4-42" tabindex="-1"></a>  <span class="at">const</span> <span class="dt">double</span> e <span class="op">=</span> <span class="bu">std::</span>exp<span class="op">(</span>theta<span class="op">[</span>k<span class="op">]),</span> beta <span class="op">=</span> theta<span class="op">[</span>k <span class="op">+</span> <span class="dv">1</span><span class="op">],</span> omb <span class="op">=</span> <span class="fl">1.0</span> <span class="op">-</span> beta<span class="op">;</span></span>
-<span id="cb4-43"><a href="#cb4-43" tabindex="-1"></a>  <span class="at">const</span> <span class="dt">double</span> phi <span class="op">=</span> <span class="op">(</span><span class="fl">1.0</span> <span class="op">+</span> e<span class="op">)</span> <span class="op">/</span> omb<span class="op">;</span></span>
-<span id="cb4-44"><a href="#cb4-44" tabindex="-1"></a></span>
-<span id="cb4-45"><a href="#cb4-45" tabindex="-1"></a>  <span class="co">// Columns of J: derivatives of mu, phi and beta with respect to theta</span></span>
-<span id="cb4-46"><a href="#cb4-46" tabindex="-1"></a>  arma<span class="op">::</span>mat J<span class="op">(</span>k <span class="op">+</span> <span class="dv">2</span><span class="op">,</span> <span class="dv">3</span><span class="op">,</span> arma<span class="op">::</span>fill<span class="op">::</span>zeros<span class="op">);</span></span>
-<span id="cb4-47"><a href="#cb4-47" tabindex="-1"></a>  J<span class="op">(</span>k<span class="op">,</span> <span class="dv">1</span><span class="op">)</span> <span class="op">=</span> e <span class="op">/</span> omb<span class="op">;</span></span>
-<span id="cb4-48"><a href="#cb4-48" tabindex="-1"></a>  J<span class="op">(</span>k <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="op">)</span> <span class="op">=</span> phi <span class="op">/</span> omb<span class="op">;</span></span>
-<span id="cb4-49"><a href="#cb4-49" tabindex="-1"></a>  J<span class="op">(</span>k <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">2</span><span class="op">)</span> <span class="op">=</span> <span class="fl">1.0</span><span class="op">;</span></span>
-<span id="cb4-50"><a href="#cb4-50" tabindex="-1"></a></span>
-<span id="cb4-51"><a href="#cb4-51" tabindex="-1"></a>  <span class="dt">double</span> value <span class="op">=</span> <span class="fl">0.0</span><span class="op">;</span></span>
-<span id="cb4-52"><a href="#cb4-52" tabindex="-1"></a>  arma<span class="op">::</span>vec g<span class="op">(</span>k <span class="op">+</span> <span class="dv">2</span><span class="op">,</span> arma<span class="op">::</span>fill<span class="op">::</span>zeros<span class="op">);</span></span>
-<span id="cb4-53"><a href="#cb4-53" tabindex="-1"></a>  arma<span class="op">::</span>mat H<span class="op">(</span>k <span class="op">+</span> <span class="dv">2</span><span class="op">,</span> k <span class="op">+</span> <span class="dv">2</span><span class="op">,</span> arma<span class="op">::</span>fill<span class="op">::</span>zeros<span class="op">);</span></span>
-<span id="cb4-54"><a href="#cb4-54" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span>arma<span class="op">::</span>uword i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb4-55"><a href="#cb4-55" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>i <span class="op">%</span> <span class="dv">1024</span> <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> Rcpp<span class="op">::</span>checkUserInterrupt<span class="op">();</span></span>
-<span id="cb4-56"><a href="#cb4-56" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> mu <span class="op">=</span> <span class="bu">std::</span>exp<span class="op">(</span>eta<span class="op">[</span>i<span class="op">]);</span></span>
-<span id="cb4-57"><a href="#cb4-57" tabindex="-1"></a>    <span class="at">const</span> lkd<span class="op">::</span>ObsDerivs d <span class="op">=</span> lkd<span class="op">::</span>derivs_orth<span class="op">(</span>y<span class="op">[</span>i<span class="op">],</span> mu<span class="op">,</span> phi<span class="op">,</span> beta<span class="op">,</span> order<span class="op">);</span></span>
-<span id="cb4-58"><a href="#cb4-58" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>d<span class="op">.</span>valid<span class="op">)</span> <span class="op">{</span> <span class="co">// the derivative fields cannot be used</span></span>
-<span id="cb4-59"><a href="#cb4-59" tabindex="-1"></a>      value <span class="op">=</span> R_PosInf<span class="op">;</span></span>
-<span id="cb4-60"><a href="#cb4-60" tabindex="-1"></a>      g<span class="op">.</span>fill<span class="op">(</span>R_NaN<span class="op">);</span></span>
-<span id="cb4-61"><a href="#cb4-61" tabindex="-1"></a>      H<span class="op">.</span>fill<span class="op">(</span>R_NaN<span class="op">);</span></span>
-<span id="cb4-62"><a href="#cb4-62" tabindex="-1"></a>      <span class="cf">break</span><span class="op">;</span></span>
-<span id="cb4-63"><a href="#cb4-63" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb4-64"><a href="#cb4-64" tabindex="-1"></a>    value <span class="op">-=</span> d<span class="op">.</span>ll<span class="op">;</span></span>
-<span id="cb4-65"><a href="#cb4-65" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>order <span class="op">&lt;</span> <span class="dv">1</span><span class="op">)</span> <span class="cf">continue</span><span class="op">;</span></span>
-<span id="cb4-66"><a href="#cb4-66" tabindex="-1"></a></span>
-<span id="cb4-67"><a href="#cb4-67" tabindex="-1"></a>    J<span class="op">.</span>submat<span class="op">(</span><span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> k <span class="op">-</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">0</span><span class="op">)</span> <span class="op">=</span> mu <span class="op">*</span> X<span class="op">.</span>row<span class="op">(</span>i<span class="op">).</span>t<span class="op">();</span></span>
-<span id="cb4-68"><a href="#cb4-68" tabindex="-1"></a>    g <span class="op">-=</span> J <span class="op">*</span> arma<span class="op">::</span>vec<span class="op">{</span>d<span class="op">.</span><span class="va">g_mu</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_phi</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_beta</span><span class="op">};</span></span>
-<span id="cb4-69"><a href="#cb4-69" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>order <span class="op">&lt;</span> <span class="dv">2</span><span class="op">)</span> <span class="cf">continue</span><span class="op">;</span></span>
-<span id="cb4-70"><a href="#cb4-70" tabindex="-1"></a></span>
-<span id="cb4-71"><a href="#cb4-71" tabindex="-1"></a>    H <span class="op">-=</span> J <span class="op">*</span> symmetric<span class="op">(</span>d<span class="op">.</span>h_mumu<span class="op">,</span> d<span class="op">.</span>h_muphi<span class="op">,</span> d<span class="op">.</span>h_mubeta<span class="op">,</span></span>
-<span id="cb4-72"><a href="#cb4-72" tabindex="-1"></a>                       d<span class="op">.</span>h_phiphi<span class="op">,</span> d<span class="op">.</span>h_phibeta<span class="op">,</span> d<span class="op">.</span>h_betabeta<span class="op">)</span> <span class="op">*</span> J<span class="op">.</span>t<span class="op">();</span></span>
-<span id="cb4-73"><a href="#cb4-73" tabindex="-1"></a>    <span class="co">// Second derivatives of mu and phi with respect to theta</span></span>
-<span id="cb4-74"><a href="#cb4-74" tabindex="-1"></a>    H<span class="op">.</span>submat<span class="op">(</span><span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> k <span class="op">-</span> <span class="dv">1</span><span class="op">,</span> k <span class="op">-</span> <span class="dv">1</span><span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_mu</span> <span class="op">*</span> mu <span class="op">*</span> X<span class="op">.</span>row<span class="op">(</span>i<span class="op">).</span>t<span class="op">()</span> <span class="op">*</span> X<span class="op">.</span>row<span class="op">(</span>i<span class="op">);</span></span>
-<span id="cb4-75"><a href="#cb4-75" tabindex="-1"></a>    H<span class="op">(</span>k<span class="op">,</span> k<span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_phi</span> <span class="op">*</span> e <span class="op">/</span> omb<span class="op">;</span></span>
-<span id="cb4-76"><a href="#cb4-76" tabindex="-1"></a>    H<span class="op">(</span>k<span class="op">,</span> k <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_phi</span> <span class="op">*</span> e <span class="op">/</span> <span class="op">(</span>omb <span class="op">*</span> omb<span class="op">);</span></span>
-<span id="cb4-77"><a href="#cb4-77" tabindex="-1"></a>    H<span class="op">(</span>k <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> k<span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_phi</span> <span class="op">*</span> e <span class="op">/</span> <span class="op">(</span>omb <span class="op">*</span> omb<span class="op">);</span></span>
-<span id="cb4-78"><a href="#cb4-78" tabindex="-1"></a>    H<span class="op">(</span>k <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> k <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_phi</span> <span class="op">*</span> <span class="fl">2.0</span> <span class="op">*</span> phi <span class="op">/</span> <span class="op">(</span>omb <span class="op">*</span> omb<span class="op">);</span></span>
-<span id="cb4-79"><a href="#cb4-79" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb4-80"><a href="#cb4-80" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>List<span class="op">::</span>create<span class="op">(</span></span>
-<span id="cb4-81"><a href="#cb4-81" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"value"</span><span class="op">)</span> <span class="op">=</span> value<span class="op">,</span></span>
-<span id="cb4-82"><a href="#cb4-82" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"gradient"</span><span class="op">)</span> <span class="op">=</span> Rcpp<span class="op">::</span>NumericVector<span class="op">(</span>g<span class="op">.</span>begin<span class="op">(),</span> g<span class="op">.</span>end<span class="op">()),</span></span>
-<span id="cb4-83"><a href="#cb4-83" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"hessian"</span><span class="op">)</span> <span class="op">=</span> H<span class="op">);</span></span>
-<span id="cb4-84"><a href="#cb4-84" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb4-85"><a href="#cb4-85" tabindex="-1"></a></span>
-<span id="cb4-86"><a href="#cb4-86" tabindex="-1"></a><span class="co">// Truncated and normalized form; a positive cap is an upper truncation point</span></span>
-<span id="cb4-87"><a href="#cb4-87" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
-<span id="cb4-88"><a href="#cb4-88" tabindex="-1"></a>Rcpp<span class="op">::</span>List lkd_trunc<span class="op">(</span><span class="dt">int</span> y<span class="op">,</span> <span class="dt">double</span> mu<span class="op">,</span> <span class="dt">double</span> phi<span class="op">,</span> <span class="dt">double</span> beta<span class="op">,</span> <span class="dt">int</span> cap <span class="op">=</span> <span class="op">-</span><span class="dv">1</span><span class="op">)</span> <span class="op">{</span></span>
-<span id="cb4-89"><a href="#cb4-89" tabindex="-1"></a>  <span class="at">const</span> lkd<span class="op">::</span>TruncEval d <span class="op">=</span> lkd<span class="op">::</span>eval_trunc_orth<span class="op">(</span>y<span class="op">,</span> mu<span class="op">,</span> phi<span class="op">,</span> beta<span class="op">,</span> <span class="dv">2</span><span class="op">,</span> cap<span class="op">);</span></span>
-<span id="cb4-90"><a href="#cb4-90" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>List<span class="op">::</span>create<span class="op">(</span></span>
-<span id="cb4-91"><a href="#cb4-91" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"valid"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>valid<span class="op">,</span></span>
-<span id="cb4-92"><a href="#cb4-92" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"value"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>ll_trunc<span class="op">,</span></span>
-<span id="cb4-93"><a href="#cb4-93" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"last"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>t_used<span class="op">,</span></span>
-<span id="cb4-94"><a href="#cb4-94" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"log.constant"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>log_Kt<span class="op">,</span></span>
-<span id="cb4-95"><a href="#cb4-95" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"mean"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span><span class="dt">mu_t</span><span class="op">,</span></span>
-<span id="cb4-96"><a href="#cb4-96" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"variance"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span><span class="dt">var_t</span><span class="op">,</span></span>
-<span id="cb4-97"><a href="#cb4-97" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"gradient"</span><span class="op">)</span> <span class="op">=</span> Rcpp<span class="op">::</span>NumericVector<span class="op">::</span>create<span class="op">(</span>d<span class="op">.</span><span class="va">g_mu</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_phi</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_beta</span><span class="op">),</span></span>
-<span id="cb4-98"><a href="#cb4-98" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"hessian"</span><span class="op">)</span> <span class="op">=</span> symmetric<span class="op">(</span>d<span class="op">.</span>h_mumu<span class="op">,</span> d<span class="op">.</span>h_muphi<span class="op">,</span> d<span class="op">.</span>h_mubeta<span class="op">,</span></span>
-<span id="cb4-99"><a href="#cb4-99" tabindex="-1"></a>                                       d<span class="op">.</span>h_phiphi<span class="op">,</span> d<span class="op">.</span>h_phibeta<span class="op">,</span> d<span class="op">.</span>h_betabeta<span class="op">));</span></span>
-<span id="cb4-100"><a href="#cb4-100" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb4-101"><a href="#cb4-101" tabindex="-1"></a></span>
-<span id="cb4-102"><a href="#cb4-102" tabindex="-1"></a><span class="co">// Quasi-Polya type II: log mass with its derivatives in (p, s, r)</span></span>
-<span id="cb4-103"><a href="#cb4-103" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
-<span id="cb4-104"><a href="#cb4-104" tabindex="-1"></a>Rcpp<span class="op">::</span>List qpd2_derivs<span class="op">(</span><span class="dt">int</span> y<span class="op">,</span> <span class="dt">int</span> size<span class="op">,</span> <span class="dt">double</span> p<span class="op">,</span> <span class="dt">double</span> s<span class="op">,</span> <span class="dt">double</span> r<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb4-105"><a href="#cb4-105" tabindex="-1"></a>  <span class="at">const</span> qpd2<span class="op">::</span>QPD2Deriv d <span class="op">=</span> qpd2<span class="op">::</span>qpd2_deriv_scalar<span class="op">(</span>y<span class="op">,</span> size<span class="op">,</span> p<span class="op">,</span> s<span class="op">,</span> r<span class="op">,</span> <span class="dv">2</span><span class="op">);</span></span>
-<span id="cb4-106"><a href="#cb4-106" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>List<span class="op">::</span>create<span class="op">(</span></span>
-<span id="cb4-107"><a href="#cb4-107" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"valid"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>valid<span class="op">,</span></span>
-<span id="cb4-108"><a href="#cb4-108" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"value"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>ll<span class="op">,</span></span>
-<span id="cb4-109"><a href="#cb4-109" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"gradient"</span><span class="op">)</span> <span class="op">=</span> Rcpp<span class="op">::</span>NumericVector<span class="op">::</span>create<span class="op">(</span>d<span class="op">.</span>dp<span class="op">,</span> d<span class="op">.</span>ds<span class="op">,</span> d<span class="op">.</span>dr<span class="op">),</span></span>
-<span id="cb4-110"><a href="#cb4-110" tabindex="-1"></a>    Rcpp<span class="op">::</span>Named<span class="op">(</span><span class="st">"hessian"</span><span class="op">)</span> <span class="op">=</span> symmetric<span class="op">(</span>d<span class="op">.</span>dpp<span class="op">,</span> d<span class="op">.</span>dps<span class="op">,</span> d<span class="op">.</span>dpr<span class="op">,</span> d<span class="op">.</span>dss<span class="op">,</span> d<span class="op">.</span>dsr<span class="op">,</span> d<span class="op">.</span>drr<span class="op">));</span></span>
-<span id="cb4-111"><a href="#cb4-111" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+at the top are for <code><a href="https://rdrr.io/pkg/Rcpp/man/sourceCpp.html" class="external-link">Rcpp::sourceCpp()</a></code>; in a package the
+fields above do their work. The function <code>lkd_nll()</code> is the
+regression, and the others pass the results of the headers to R.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="co">// [[Rcpp::plugins(cpp17)]]</span></span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a><span class="co">// [[Rcpp::depends(RcppArmadillo, lagrangedist)]]</span></span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;RcppArmadillo.h&gt;</span></span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;lagrangedist.h&gt;</span></span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a></span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a><span class="kw">namespace</span> lkd <span class="op">=</span> lagrangedist<span class="op">::</span>lkd<span class="op">;</span></span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a><span class="kw">namespace</span> qpd2 <span class="op">=</span> lagrangedist<span class="op">::</span>qpd2<span class="op">;</span></span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a><span class="kw">using</span> Rcpp<span class="op">::</span>Named<span class="op">;</span></span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a></span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a><span class="co">// Symmetric matrix from its upper triangle, by rows</span></span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>arma<span class="op">::</span>mat symmetric<span class="op">(</span><span class="dt">double</span> a<span class="op">,</span> <span class="dt">double</span> b<span class="op">,</span> <span class="dt">double</span> c<span class="op">,</span> <span class="dt">double</span> d<span class="op">,</span> <span class="dt">double</span> e<span class="op">,</span> <span class="dt">double</span> f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>  <span class="cf">return</span> arma<span class="op">::</span>mat<span class="op">{{</span>a<span class="op">,</span> b<span class="op">,</span> c<span class="op">},</span> <span class="op">{</span>b<span class="op">,</span> d<span class="op">,</span> e<span class="op">},</span> <span class="op">{</span>c<span class="op">,</span> e<span class="op">,</span> f<span class="op">}};</span></span>
+<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a></span>
+<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a><span class="co">// Log mass at one count with its derivatives in (mu, phi, beta)</span></span>
+<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
+<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>Rcpp<span class="op">::</span>List lkd_derivs<span class="op">(</span><span class="dt">int</span> y<span class="op">,</span> <span class="dt">double</span> mu<span class="op">,</span> <span class="dt">double</span> phi<span class="op">,</span> <span class="dt">double</span> beta<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a>  <span class="at">const</span> lkd<span class="op">::</span>ObsDerivs d <span class="op">=</span> lkd<span class="op">::</span>derivs_orth<span class="op">(</span>y<span class="op">,</span> mu<span class="op">,</span> phi<span class="op">,</span> beta<span class="op">,</span> <span class="dv">2</span><span class="op">);</span></span>
+<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>List<span class="op">::</span>create<span class="op">(</span></span>
+<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a>    Named<span class="op">(</span><span class="st">"valid"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>valid<span class="op">,</span> Named<span class="op">(</span><span class="st">"value"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>ll<span class="op">,</span></span>
+<span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a>    Named<span class="op">(</span><span class="st">"gradient"</span><span class="op">)</span> <span class="op">=</span> Rcpp<span class="op">::</span>NumericVector<span class="op">::</span>create<span class="op">(</span>d<span class="op">.</span><span class="va">g_mu</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_phi</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_beta</span><span class="op">),</span></span>
+<span id="cb2-22"><a href="#cb2-22" tabindex="-1"></a>    Named<span class="op">(</span><span class="st">"hessian"</span><span class="op">)</span> <span class="op">=</span> symmetric<span class="op">(</span>d<span class="op">.</span>h_mumu<span class="op">,</span> d<span class="op">.</span>h_muphi<span class="op">,</span> d<span class="op">.</span>h_mubeta<span class="op">,</span></span>
+<span id="cb2-23"><a href="#cb2-23" tabindex="-1"></a>                                 d<span class="op">.</span>h_phiphi<span class="op">,</span> d<span class="op">.</span>h_phibeta<span class="op">,</span> d<span class="op">.</span>h_betabeta<span class="op">));</span></span>
+<span id="cb2-24"><a href="#cb2-24" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-25"><a href="#cb2-25" tabindex="-1"></a></span>
+<span id="cb2-26"><a href="#cb2-26" tabindex="-1"></a><span class="co">// Negative log-likelihood of the regression at theta = (gamma, delta, beta), with</span></span>
+<span id="cb2-27"><a href="#cb2-27" tabindex="-1"></a><span class="co">// mu = exp(offset + X gamma) and phi = (1 + exp(Z delta)) / (1 - beta)</span></span>
+<span id="cb2-28"><a href="#cb2-28" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
+<span id="cb2-29"><a href="#cb2-29" tabindex="-1"></a>Rcpp<span class="op">::</span>List lkd_nll<span class="op">(</span><span class="at">const</span> arma<span class="op">::</span>vec<span class="op">&amp;</span> theta<span class="op">,</span> <span class="at">const</span> Rcpp<span class="op">::</span>IntegerVector<span class="op">&amp;</span> y<span class="op">,</span></span>
+<span id="cb2-30"><a href="#cb2-30" tabindex="-1"></a>                   <span class="at">const</span> arma<span class="op">::</span>mat<span class="op">&amp;</span> X<span class="op">,</span> <span class="at">const</span> arma<span class="op">::</span>mat<span class="op">&amp;</span> Z<span class="op">,</span></span>
+<span id="cb2-31"><a href="#cb2-31" tabindex="-1"></a>                   <span class="at">const</span> arma<span class="op">::</span>vec<span class="op">&amp;</span> offset<span class="op">,</span> <span class="dt">int</span> order<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-32"><a href="#cb2-32" tabindex="-1"></a>  <span class="at">const</span> arma<span class="op">::</span>uword n <span class="op">=</span> X<span class="op">.</span>n_rows<span class="op">,</span> k <span class="op">=</span> X<span class="op">.</span>n_cols<span class="op">,</span> m <span class="op">=</span> Z<span class="op">.</span>n_cols<span class="op">,</span> q <span class="op">=</span> k <span class="op">+</span> m <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb2-33"><a href="#cb2-33" tabindex="-1"></a>  <span class="cf">if</span> <span class="op">(</span>theta<span class="op">.</span>n_elem <span class="op">!=</span> q <span class="op">||</span> <span class="kw">static_cast</span><span class="op">&lt;</span>arma<span class="op">::</span>uword<span class="op">&gt;(</span>y<span class="op">.</span>size<span class="op">())</span> <span class="op">!=</span> n <span class="op">||</span> Z<span class="op">.</span>n_rows <span class="op">!=</span> n <span class="op">||</span></span>
+<span id="cb2-34"><a href="#cb2-34" tabindex="-1"></a>      offset<span class="op">.</span>n_elem <span class="op">!=</span> n <span class="op">||</span> k <span class="op">==</span> <span class="dv">0</span> <span class="op">||</span> m <span class="op">==</span> <span class="dv">0</span><span class="op">)</span></span>
+<span id="cb2-35"><a href="#cb2-35" tabindex="-1"></a>    Rcpp<span class="op">::</span>stop<span class="op">(</span><span class="st">"the dimensions of the arguments do not agree"</span><span class="op">);</span></span>
+<span id="cb2-36"><a href="#cb2-36" tabindex="-1"></a>  <span class="at">const</span> arma<span class="op">::</span>vec eta <span class="op">=</span> offset <span class="op">+</span> X <span class="op">*</span> theta<span class="op">.</span>head<span class="op">(</span>k<span class="op">),</span> zeta <span class="op">=</span> Z <span class="op">*</span> theta<span class="op">.</span>subvec<span class="op">(</span>k<span class="op">,</span> k <span class="op">+</span> m <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb2-37"><a href="#cb2-37" tabindex="-1"></a>  <span class="at">const</span> <span class="dt">double</span> beta <span class="op">=</span> theta<span class="op">[</span>q <span class="op">-</span> <span class="dv">1</span><span class="op">],</span> omb <span class="op">=</span> <span class="fl">1.0</span> <span class="op">-</span> beta<span class="op">;</span></span>
+<span id="cb2-38"><a href="#cb2-38" tabindex="-1"></a>  <span class="at">const</span> arma<span class="op">::</span>span in_mu<span class="op">(</span><span class="dv">0</span><span class="op">,</span> k <span class="op">-</span> <span class="dv">1</span><span class="op">),</span> in_phi<span class="op">(</span>k<span class="op">,</span> k <span class="op">+</span> m <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb2-39"><a href="#cb2-39" tabindex="-1"></a>  <span class="dt">double</span> value <span class="op">=</span> <span class="fl">0.0</span><span class="op">;</span></span>
+<span id="cb2-40"><a href="#cb2-40" tabindex="-1"></a>  arma<span class="op">::</span>vec g<span class="op">(</span>q<span class="op">,</span> arma<span class="op">::</span>fill<span class="op">::</span>zeros<span class="op">);</span></span>
+<span id="cb2-41"><a href="#cb2-41" tabindex="-1"></a>  arma<span class="op">::</span>mat H<span class="op">(</span>q<span class="op">,</span> q<span class="op">,</span> arma<span class="op">::</span>fill<span class="op">::</span>zeros<span class="op">),</span> J<span class="op">(</span>q<span class="op">,</span> <span class="dv">3</span><span class="op">,</span> arma<span class="op">::</span>fill<span class="op">::</span>zeros<span class="op">);</span></span>
+<span id="cb2-42"><a href="#cb2-42" tabindex="-1"></a>  arma<span class="op">::</span>mat scores<span class="op">(</span>order <span class="op">==</span> <span class="dv">1</span> <span class="op">?</span> n <span class="op">:</span> <span class="dv">0</span><span class="op">,</span> q<span class="op">,</span> arma<span class="op">::</span>fill<span class="op">::</span>zeros<span class="op">);</span> <span class="co">// one row for each observation</span></span>
+<span id="cb2-43"><a href="#cb2-43" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span>arma<span class="op">::</span>uword i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-44"><a href="#cb2-44" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>i <span class="op">%</span> <span class="dv">1024</span> <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> Rcpp<span class="op">::</span>checkUserInterrupt<span class="op">();</span></span>
+<span id="cb2-45"><a href="#cb2-45" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> mu <span class="op">=</span> <span class="bu">std::</span>exp<span class="op">(</span>eta<span class="op">[</span>i<span class="op">]),</span> e <span class="op">=</span> <span class="bu">std::</span>exp<span class="op">(</span>zeta<span class="op">[</span>i<span class="op">]),</span> phi <span class="op">=</span> <span class="op">(</span><span class="fl">1.0</span> <span class="op">+</span> e<span class="op">)</span> <span class="op">/</span> omb<span class="op">;</span></span>
+<span id="cb2-46"><a href="#cb2-46" tabindex="-1"></a>    <span class="at">const</span> lkd<span class="op">::</span>ObsDerivs d <span class="op">=</span> lkd<span class="op">::</span>derivs_orth<span class="op">(</span>y<span class="op">[</span>i<span class="op">],</span> mu<span class="op">,</span> phi<span class="op">,</span> beta<span class="op">,</span> order<span class="op">);</span></span>
+<span id="cb2-47"><a href="#cb2-47" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>d<span class="op">.</span>valid<span class="op">)</span> <span class="op">{</span> <span class="co">// the derivative fields cannot be used</span></span>
+<span id="cb2-48"><a href="#cb2-48" tabindex="-1"></a>      value <span class="op">=</span> R_PosInf<span class="op">;</span></span>
+<span id="cb2-49"><a href="#cb2-49" tabindex="-1"></a>      g<span class="op">.</span>fill<span class="op">(</span>R_NaN<span class="op">);</span> H<span class="op">.</span>fill<span class="op">(</span>R_NaN<span class="op">);</span> scores<span class="op">.</span>fill<span class="op">(</span>R_NaN<span class="op">);</span></span>
+<span id="cb2-50"><a href="#cb2-50" tabindex="-1"></a>      <span class="cf">break</span><span class="op">;</span></span>
+<span id="cb2-51"><a href="#cb2-51" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-52"><a href="#cb2-52" tabindex="-1"></a>    value <span class="op">-=</span> d<span class="op">.</span>ll<span class="op">;</span></span>
+<span id="cb2-53"><a href="#cb2-53" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>order <span class="op">&lt;</span> <span class="dv">1</span><span class="op">)</span> <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb2-54"><a href="#cb2-54" tabindex="-1"></a>    <span class="co">// Columns of J: derivatives of mu, phi and beta with respect to theta</span></span>
+<span id="cb2-55"><a href="#cb2-55" tabindex="-1"></a>    <span class="at">const</span> arma<span class="op">::</span>vec x <span class="op">=</span> X<span class="op">.</span>row<span class="op">(</span>i<span class="op">).</span>t<span class="op">(),</span> z <span class="op">=</span> Z<span class="op">.</span>row<span class="op">(</span>i<span class="op">).</span>t<span class="op">();</span></span>
+<span id="cb2-56"><a href="#cb2-56" tabindex="-1"></a>    J<span class="op">(</span>in_mu<span class="op">,</span> arma<span class="op">::</span>span<span class="op">(</span><span class="dv">0</span><span class="op">))</span> <span class="op">=</span> mu <span class="op">*</span> x<span class="op">;</span></span>
+<span id="cb2-57"><a href="#cb2-57" tabindex="-1"></a>    J<span class="op">(</span>in_phi<span class="op">,</span> arma<span class="op">::</span>span<span class="op">(</span><span class="dv">1</span><span class="op">))</span> <span class="op">=</span> e <span class="op">/</span> omb <span class="op">*</span> z<span class="op">;</span></span>
+<span id="cb2-58"><a href="#cb2-58" tabindex="-1"></a>    J<span class="op">(</span>q <span class="op">-</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="op">)</span> <span class="op">=</span> phi <span class="op">/</span> omb<span class="op">;</span></span>
+<span id="cb2-59"><a href="#cb2-59" tabindex="-1"></a>    J<span class="op">(</span>q <span class="op">-</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">2</span><span class="op">)</span> <span class="op">=</span> <span class="fl">1.0</span><span class="op">;</span></span>
+<span id="cb2-60"><a href="#cb2-60" tabindex="-1"></a>    <span class="at">const</span> arma<span class="op">::</span>vec score <span class="op">=</span> J <span class="op">*</span> arma<span class="op">::</span>vec<span class="op">{</span>d<span class="op">.</span><span class="va">g_mu</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_phi</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_beta</span><span class="op">};</span></span>
+<span id="cb2-61"><a href="#cb2-61" tabindex="-1"></a>    g <span class="op">-=</span> score<span class="op">;</span></span>
+<span id="cb2-62"><a href="#cb2-62" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>order <span class="op">==</span> <span class="dv">1</span><span class="op">)</span> scores<span class="op">.</span>row<span class="op">(</span>i<span class="op">)</span> <span class="op">=</span> score<span class="op">.</span>t<span class="op">();</span></span>
+<span id="cb2-63"><a href="#cb2-63" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>order <span class="op">&lt;</span> <span class="dv">2</span><span class="op">)</span> <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb2-64"><a href="#cb2-64" tabindex="-1"></a>    H <span class="op">-=</span> J <span class="op">*</span> symmetric<span class="op">(</span>d<span class="op">.</span>h_mumu<span class="op">,</span> d<span class="op">.</span>h_muphi<span class="op">,</span> d<span class="op">.</span>h_mubeta<span class="op">,</span></span>
+<span id="cb2-65"><a href="#cb2-65" tabindex="-1"></a>                       d<span class="op">.</span>h_phiphi<span class="op">,</span> d<span class="op">.</span>h_phibeta<span class="op">,</span> d<span class="op">.</span>h_betabeta<span class="op">)</span> <span class="op">*</span> J<span class="op">.</span>t<span class="op">();</span></span>
+<span id="cb2-66"><a href="#cb2-66" tabindex="-1"></a>    <span class="co">// Second derivatives of mu and phi with respect to theta</span></span>
+<span id="cb2-67"><a href="#cb2-67" tabindex="-1"></a>    <span class="at">const</span> arma<span class="op">::</span>vec cross <span class="op">=</span> d<span class="op">.</span><span class="va">g_phi</span> <span class="op">*</span> e <span class="op">/</span> <span class="op">(</span>omb <span class="op">*</span> omb<span class="op">)</span> <span class="op">*</span> z<span class="op">;</span></span>
+<span id="cb2-68"><a href="#cb2-68" tabindex="-1"></a>    H<span class="op">(</span>in_mu<span class="op">,</span> in_mu<span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_mu</span> <span class="op">*</span> mu <span class="op">*</span> x <span class="op">*</span> x<span class="op">.</span>t<span class="op">();</span></span>
+<span id="cb2-69"><a href="#cb2-69" tabindex="-1"></a>    H<span class="op">(</span>in_phi<span class="op">,</span> in_phi<span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_phi</span> <span class="op">*</span> e <span class="op">/</span> omb <span class="op">*</span> z <span class="op">*</span> z<span class="op">.</span>t<span class="op">();</span></span>
+<span id="cb2-70"><a href="#cb2-70" tabindex="-1"></a>    H<span class="op">(</span>in_phi<span class="op">,</span> arma<span class="op">::</span>span<span class="op">(</span>q <span class="op">-</span> <span class="dv">1</span><span class="op">))</span> <span class="op">-=</span> cross<span class="op">;</span></span>
+<span id="cb2-71"><a href="#cb2-71" tabindex="-1"></a>    H<span class="op">(</span>arma<span class="op">::</span>span<span class="op">(</span>q <span class="op">-</span> <span class="dv">1</span><span class="op">),</span> in_phi<span class="op">)</span> <span class="op">-=</span> cross<span class="op">.</span>t<span class="op">();</span></span>
+<span id="cb2-72"><a href="#cb2-72" tabindex="-1"></a>    H<span class="op">(</span>q <span class="op">-</span> <span class="dv">1</span><span class="op">,</span> q <span class="op">-</span> <span class="dv">1</span><span class="op">)</span> <span class="op">-=</span> d<span class="op">.</span><span class="va">g_phi</span> <span class="op">*</span> <span class="fl">2.0</span> <span class="op">*</span> phi <span class="op">/</span> <span class="op">(</span>omb <span class="op">*</span> omb<span class="op">);</span></span>
+<span id="cb2-73"><a href="#cb2-73" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb2-74"><a href="#cb2-74" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>List<span class="op">::</span>create<span class="op">(</span></span>
+<span id="cb2-75"><a href="#cb2-75" tabindex="-1"></a>    Named<span class="op">(</span><span class="st">"value"</span><span class="op">)</span> <span class="op">=</span> value<span class="op">,</span> Named<span class="op">(</span><span class="st">"gradient"</span><span class="op">)</span> <span class="op">=</span> Rcpp<span class="op">::</span>NumericVector<span class="op">(</span>g<span class="op">.</span>begin<span class="op">(),</span> g<span class="op">.</span>end<span class="op">()),</span></span>
+<span id="cb2-76"><a href="#cb2-76" tabindex="-1"></a>    Named<span class="op">(</span><span class="st">"hessian"</span><span class="op">)</span> <span class="op">=</span> H<span class="op">,</span> Named<span class="op">(</span><span class="st">"scores"</span><span class="op">)</span> <span class="op">=</span> scores<span class="op">);</span></span>
+<span id="cb2-77"><a href="#cb2-77" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-78"><a href="#cb2-78" tabindex="-1"></a></span>
+<span id="cb2-79"><a href="#cb2-79" tabindex="-1"></a><span class="co">// Truncated and normalized form: last count and derivatives in (mu, phi, beta)</span></span>
+<span id="cb2-80"><a href="#cb2-80" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
+<span id="cb2-81"><a href="#cb2-81" tabindex="-1"></a>Rcpp<span class="op">::</span>List lkd_trunc<span class="op">(</span><span class="dt">int</span> y<span class="op">,</span> <span class="dt">double</span> mu<span class="op">,</span> <span class="dt">double</span> phi<span class="op">,</span> <span class="dt">double</span> beta<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-82"><a href="#cb2-82" tabindex="-1"></a>  <span class="at">const</span> lkd<span class="op">::</span>TruncEval d <span class="op">=</span> lkd<span class="op">::</span>eval_trunc_orth<span class="op">(</span>y<span class="op">,</span> mu<span class="op">,</span> phi<span class="op">,</span> beta<span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb2-83"><a href="#cb2-83" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>List<span class="op">::</span>create<span class="op">(</span>Named<span class="op">(</span><span class="st">"last"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>t_used<span class="op">,</span></span>
+<span id="cb2-84"><a href="#cb2-84" tabindex="-1"></a>    Named<span class="op">(</span><span class="st">"gradient"</span><span class="op">)</span> <span class="op">=</span> Rcpp<span class="op">::</span>NumericVector<span class="op">::</span>create<span class="op">(</span>d<span class="op">.</span><span class="va">g_mu</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_phi</span><span class="op">,</span> d<span class="op">.</span><span class="va">g_beta</span><span class="op">));</span></span>
+<span id="cb2-85"><a href="#cb2-85" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-86"><a href="#cb2-86" tabindex="-1"></a></span>
+<span id="cb2-87"><a href="#cb2-87" tabindex="-1"></a><span class="co">// Quasi-Polya type II: log mass and its first derivatives in (p, s, r)</span></span>
+<span id="cb2-88"><a href="#cb2-88" tabindex="-1"></a><span class="co">// [[Rcpp::export]]</span></span>
+<span id="cb2-89"><a href="#cb2-89" tabindex="-1"></a>Rcpp<span class="op">::</span>NumericVector qpd2_derivs<span class="op">(</span><span class="dt">int</span> y<span class="op">,</span> <span class="dt">int</span> size<span class="op">,</span> <span class="dt">double</span> p<span class="op">,</span> <span class="dt">double</span> s<span class="op">,</span> <span class="dt">double</span> r<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-90"><a href="#cb2-90" tabindex="-1"></a>  <span class="at">const</span> qpd2<span class="op">::</span>QPD2Deriv d <span class="op">=</span> qpd2<span class="op">::</span>qpd2_deriv_scalar<span class="op">(</span>y<span class="op">,</span> size<span class="op">,</span> p<span class="op">,</span> s<span class="op">,</span> r<span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb2-91"><a href="#cb2-91" tabindex="-1"></a>  <span class="cf">if</span> <span class="op">(!</span>d<span class="op">.</span>valid<span class="op">)</span> Rcpp<span class="op">::</span>stop<span class="op">(</span><span class="st">"the parameters are not admissible"</span><span class="op">);</span></span>
+<span id="cb2-92"><a href="#cb2-92" tabindex="-1"></a>  <span class="cf">return</span> Rcpp<span class="op">::</span>NumericVector<span class="op">::</span>create<span class="op">(</span>Named<span class="op">(</span><span class="st">"value"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>ll<span class="op">,</span> Named<span class="op">(</span><span class="st">"p"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>dp<span class="op">,</span></span>
+<span id="cb2-93"><a href="#cb2-93" tabindex="-1"></a>                                     Named<span class="op">(</span><span class="st">"s"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>ds<span class="op">,</span> Named<span class="op">(</span><span class="st">"r"</span><span class="op">)</span> <span class="op">=</span> d<span class="op">.</span>dr<span class="op">);</span></span>
+<span id="cb2-94"><a href="#cb2-94" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="one-count">One count<a class="anchor" aria-label="anchor" href="#one-count"></a>
 </h2>
-<p>The simplest call is the log mass of the Lagrangian Katz distribution
-(LKD) at one count. <code>logpmf_orth()</code> takes the count and
-<code>(mu, phi, beta)</code>, and gives the value of
-<code><a href="../reference/lkd.html">dlkd()</a></code>.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<p><code>derivs_orth()</code> evaluates the Lagrangian Katz distribution
+(LKD) at one count and <code>(mu, phi, beta)</code>. It returns a
+structure: the field <code>ll</code> is the log mass, <code>g_mu</code>,
+<code>g_phi</code> and <code>g_beta</code> are the first derivatives,
+and the fields from <code>h_mumu</code> to <code>h_betabeta</code> the
+second. The last argument is the order: 0 for the value, 1 to add the
+gradient and 2 to add the Hessian.</p>
+<div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://evandeilton.github.io/lagrangedist/">lagrangedist</a></span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>header <span class="op">=</span> <span class="fu">lkd_logmass</span><span class="op">(</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span><span class="op">)</span>,</span>
-<span>  dlkd <span class="op">=</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu">lkd_derivs</span><span class="op">(</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>header <span class="op">=</span> <span class="va">d</span><span class="op">$</span><span class="va">value</span>, dlkd <span class="op">=</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;    header      dlkd </span></span>
-<span><span class="co">#&gt; -2.143587 -2.143587</span></span></code></pre></div>
-<p><code>derivs_orth()</code> returns a structure. The field
-<code>ll</code> is the log mass, <code>g_mu</code>, <code>g_phi</code>
-and <code>g_beta</code> are the first derivatives, and the six fields
-from <code>h_mumu</code> to <code>h_betabeta</code> are the second
-derivatives. The last argument is the order: 0 for the value, 1 to add
-the gradient and 2 to add the Hessian. The fields above the requested
-order are zero.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu">lkd_derivs</span><span class="op">(</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span><span class="op">)</span></span>
+<span><span class="co">#&gt; -2.143587 -2.143587</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">signif</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">gradient</span>, <span class="fl">4</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1]  0.2668000 -0.2666000 -0.0001667</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">signif</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">hessian</span>, <span class="fl">4</span><span class="op">)</span></span>
-<span><span class="co">#&gt;          [,1]      [,2]      [,3]</span></span>
-<span><span class="co">#&gt; [1,] -0.24730 -0.017420 -0.029060</span></span>
-<span><span class="co">#&gt; [2,] -0.01742  0.129000 -0.007265</span></span>
-<span><span class="co">#&gt; [3,] -0.02906 -0.007265 -0.006418</span></span></code></pre></div>
-<p>The field <code>valid</code> must be read before the others. It is
-false for parameters outside the parameter space, for a negative count,
-which includes the integer <code>NA</code>, for a count after the end of
-a finite support, and when a requested derivative is not a finite
-double. The derivatives of an invalid result can be zero, which an
-optimizer would take for a stationary point.</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="fu">lkd_derivs</span><span class="op">(</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">1.2</span><span class="op">)</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"valid"</span>, <span class="st">"value"</span>, <span class="st">"gradient"</span><span class="op">)</span><span class="op">]</span><span class="op">)</span></span>
-<span><span class="co">#&gt; List of 3</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="fu">lkd_derivs</span><span class="op">(</span><span class="fl">4</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">1.2</span><span class="op">)</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"valid"</span>, <span class="st">"gradient"</span><span class="op">)</span><span class="op">]</span><span class="op">)</span></span>
+<span><span class="co">#&gt; List of 2</span></span>
 <span><span class="co">#&gt;  $ valid   : logi FALSE</span></span>
-<span><span class="co">#&gt;  $ value   : num -Inf</span></span>
 <span><span class="co">#&gt;  $ gradient: num [1:3] 0 0 0</span></span></code></pre></div>
-<p>A valid result is not always the logarithm of a probability. For
+<p>The field <code>valid</code> must be read before the others. It is
+false for parameters outside the parameter space, as in the last call,
+for a negative count, which includes the integer <code>NA</code>, for a
+count after the end of a finite support, and when a requested derivative
+is not a finite double. The derivatives of an invalid result can be
+zero, which an optimizer would take for a stationary point. A valid
+result is not always the logarithm of a probability: for
 <code>phi</code> below <code>max(1 - beta, 1 / (1 - beta))</code> the
-function differentiates the formula of the mass, which is then not
-normalized. A model has to keep <code>phi</code> at or above this
-minimum or use the truncated form.</p>
+formula of the mass is not normalized. A model has to keep
+<code>phi</code> at or above this minimum or use the truncated form.</p>
+<p>Theory gives a test of derivatives without numerical differentiation.
+The probabilities <span class="math inline">f(y)</span> add to one for
+all parameters <span class="math inline">\vartheta = (\mu, \phi,
+\beta)</span>. Differentiating the sum once and twice, with <span class="math inline">\ell = \log f</span>, gives</p>
+<p><span class="math display">\sum_y f(y)\, \nabla \ell(y) = 0, \qquad
+\sum_y f(y)\, \nabla \ell(y)\, \nabla \ell(y)^\top = -\sum_y f(y)\,
+\nabla^2 \ell(y).</span></p>
+<p>Both sides of the second identity are the Fisher information of one
+count. The sums below stop at 1000, where the remaining probability is
+negligible.</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">1000</span>, <span class="va">lkd_derivs</span>, mu <span class="op">=</span> <span class="fl">6</span>, phi <span class="op">=</span> <span class="fl">6</span>, beta <span class="op">=</span> <span class="fl">0.6</span><span class="op">)</span></span>
+<span><span class="va">f</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">d</span>, <span class="va">`[[`</span>, <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span>, <span class="st">"value"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">score</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/t.html" class="external-link">t</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">d</span>, <span class="va">`[[`</span>, <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">3</span><span class="op">)</span>, <span class="st">"gradient"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">curvature</span> <span class="op">&lt;-</span> <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/funprog.html" class="external-link">Reduce</a></span><span class="op">(</span><span class="va">`+`</span>, <span class="fu"><a href="https://rdrr.io/r/base/funprog.html" class="external-link">Map</a></span><span class="op">(</span><span class="kw">function</span><span class="op">(</span><span class="va">w</span>, <span class="va">z</span><span class="op">)</span> <span class="va">w</span> <span class="op">*</span> <span class="va">z</span><span class="op">$</span><span class="va">hessian</span>, <span class="va">f</span>, <span class="va">d</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>total <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">f</span><span class="op">)</span> <span class="op">-</span> <span class="fl">1</span><span class="op">)</span>, score <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colSums.html" class="external-link">colSums</a></span><span class="op">(</span><span class="va">f</span> <span class="op">*</span> <span class="va">score</span><span class="op">)</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  information <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/crossprod.html" class="external-link">crossprod</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="va">f</span><span class="op">)</span> <span class="op">*</span> <span class="va">score</span><span class="op">)</span> <span class="op">-</span> <span class="va">curvature</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">1e-9</span></span>
+<span><span class="co">#&gt;       total       score information </span></span>
+<span><span class="co">#&gt;        TRUE        TRUE        TRUE</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="from-the-count-to-the-regression">From the count to the regression<a class="anchor" aria-label="anchor" href="#from-the-count-to-the-regression"></a>
 </h2>
-<p>The regression needs derivatives with respect to its own parameters.
-The model has <code>mu[i] = exp(X[i, ] %*% gamma)</code>, one
-<code>phi</code> and one <code>beta</code>. Since <code>beta</code> and
+<p>A regression needs derivatives with respect to its own parameters.
+Here the mean has a log link, and the dispersion index may depend on
+covariates of its own. Since <code>beta</code> and
 <code>-beta / (1 - beta)</code> give the same distribution,
 <code>0 &lt;= beta &lt; 1</code> is enough. There the minimum of
-<code>phi</code> is <code>1 / (1 - beta)</code>, and</p>
-<p><span class="math display">\phi = \frac{1 + e^{\delta}}{1 -
-\beta}</span></p>
-<p>is above it for every real <span class="math inline">\delta</span>.
-The negative binomial of type 1 is the limit <span class="math inline">\delta
-\to -\infty</span>, and <code>beta = 0</code> is the generalized
-Poisson. By the chain rule, the contribution of one count with row <span class="math inline">x</span> to the gradient of the log-likelihood
-is</p>
+<code>phi</code> is <code>1 / (1 - beta)</code>, and, for a row with
+offset <span class="math inline">o</span> and covariates <span class="math inline">x</span> and <span class="math inline">z</span>, the
+rows of <code>X</code> and <code>Z</code>,</p>
+<p><span class="math display">\mu = \exp(o + x^\top \gamma), \qquad \phi
+= \frac{1 + e^{\zeta}}{1 - \beta}, \qquad
+\zeta = z^\top \delta,</span></p>
+<p>is above it for every real <span class="math inline">\zeta</span>.
+The negative binomial of type 1 (NB1) is the limit <span class="math inline">\zeta \to -\infty</span>, and <code>beta = 0</code>
+is the generalized Poisson. By the chain rule, one count contributes to
+the gradient of the log-likelihood</p>
 <p><span class="math display">\frac{\partial \ell}{\partial \gamma} =
 \ell_\mu\, \mu\, x, \qquad
-\frac{\partial \ell}{\partial \delta} = \ell_\phi \frac{e^{\delta}}{1 -
-\beta}, \qquad
+\frac{\partial \ell}{\partial \delta} = \ell_\phi \frac{e^{\zeta}}{1 -
+\beta}\, z, \qquad
 \frac{\partial \ell}{\partial \beta} = \ell_\beta + \ell_\phi
 \frac{\phi}{1 - \beta},</span></p>
-<p>where the subscripts are the derivatives returned by the header. The
-last expression has two terms because <code>phi</code> depends on
-<code>beta</code>. In <code>lkd_nll()</code> these factors are the
-matrix <code>J</code>, and the Hessian is <code>J h J'</code>, with
-<code>h</code> the Hessian returned by the header, plus the first
-derivatives multiplied by the second derivatives of <code>mu</code> and
-<code>phi</code>. An invalid count makes the objective infinite, so that
-the optimizer rejects the step.</p>
-<p>The data are simulated, with known parameters.</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span>
-<span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">1000</span></span>
-<span><span class="va">X</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span>intercept <span class="op">=</span> <span class="fl">1</span>, x <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/Uniform.html" class="external-link">runif</a></span><span class="op">(</span><span class="va">n</span>, <span class="op">-</span><span class="fl">1</span>, <span class="fl">1</span><span class="op">)</span>, group <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fl">0</span><span class="op">:</span><span class="fl">1</span>, length.out <span class="op">=</span> <span class="va">n</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">truth</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>intercept <span class="op">=</span> <span class="fl">1.2</span>, x <span class="op">=</span> <span class="fl">0.7</span>, group <span class="op">=</span> <span class="op">-</span><span class="fl">0.5</span>, delta <span class="op">=</span> <span class="fl">0</span>, beta <span class="op">=</span> <span class="fl">0.7</span><span class="op">)</span></span>
-<span><span class="va">mu</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/drop.html" class="external-link">drop</a></span><span class="op">(</span><span class="va">X</span> <span class="op"><a href="https://rdrr.io/r/base/matmult.html" class="external-link">%*%</a></span> <span class="va">truth</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">]</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/lkd.html">rlkd</a></span><span class="op">(</span><span class="va">n</span>, <span class="va">mu</span>, phi <span class="op">=</span> <span class="op">(</span><span class="fl">1</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">truth</span><span class="op">[[</span><span class="st">"delta"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="fl">0.7</span><span class="op">)</span>, beta <span class="op">=</span> <span class="fl">0.7</span><span class="op">)</span></span></code></pre></div>
-<p><code><a href="https://rdrr.io/r/stats/nlminb.html" class="external-link">nlminb()</a></code> accepts the gradient, the Hessian and the
-bounds of <code>beta</code>. A Poisson regression gives the starting
-values of <code>gamma</code>. The search starts at an inner value of
-<code>beta</code> for a reason. The two representations of
-<code>beta</code> make <code>g_beta</code> zero at
-<code>beta = 0</code>, so the whole gradient vanishes at the best
-generalized Poisson fit, even where a positive <code>beta</code> is
-better. A fit that ends at <code>beta = 0</code> should be repeated from
-another start.</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">nll</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="va">th</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="fl">0</span><span class="op">)</span><span class="op">$</span><span class="va">value</span></span>
-<span><span class="va">gradient</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="va">th</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="fl">1</span><span class="op">)</span><span class="op">$</span><span class="va">gradient</span></span>
-<span><span class="va">hessian</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="va">th</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="fl">2</span><span class="op">)</span><span class="op">$</span><span class="va">hessian</span></span>
-<span></span>
-<span><span class="va">start</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm.fit</a></span><span class="op">(</span><span class="va">X</span>, <span class="va">y</span>, family <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/family.html" class="external-link">poisson</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">$</span><span class="va">coefficients</span>, delta <span class="op">=</span> <span class="fl">0</span>, beta <span class="op">=</span> <span class="fl">0.3</span><span class="op">)</span></span>
-<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/nlminb.html" class="external-link">nlminb</a></span><span class="op">(</span><span class="va">start</span>, <span class="va">nll</span>, <span class="va">gradient</span>, <span class="va">hessian</span>,</span>
-<span>              lower <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="cn">Inf</span>, <span class="op">-</span><span class="cn">Inf</span>, <span class="op">-</span><span class="cn">Inf</span>, <span class="op">-</span><span class="cn">Inf</span>, <span class="fl">0</span><span class="op">)</span>,</span>
-<span>              upper <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="cn">Inf</span>, <span class="cn">Inf</span>, <span class="cn">Inf</span>, <span class="cn">Inf</span>, <span class="fl">0.95</span><span class="op">)</span><span class="op">)</span> <span class="co"># phi is infinite at beta = 1</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>converged <span class="op">=</span> <span class="va">fit</span><span class="op">$</span><span class="va">convergence</span> <span class="op">==</span> <span class="fl">0</span>, zero.gradient <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="fu">gradient</span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">par</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">1e-2</span><span class="op">)</span></span>
-<span><span class="co">#&gt;     converged zero.gradient </span></span>
-<span><span class="co">#&gt;          TRUE          TRUE</span></span>
-<span><span class="va">se</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="fu">hessian</span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">par</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="va">truth</span>, estimate <span class="op">=</span> <span class="va">fit</span><span class="op">$</span><span class="va">par</span>, se <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">se</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">]</span>, <span class="cn">NA</span>, <span class="cn">NA</span><span class="op">)</span><span class="op">)</span>, <span class="fl">3</span><span class="op">)</span></span>
-<span><span class="co">#&gt;           truth estimate    se</span></span>
-<span><span class="co">#&gt; intercept   1.2    1.236 0.059</span></span>
-<span><span class="co">#&gt; x           0.7    0.699 0.067</span></span>
-<span><span class="co">#&gt; group      -0.5   -0.571 0.077</span></span>
-<span><span class="co">#&gt; delta       0.0   -0.147    NA</span></span>
-<span><span class="co">#&gt; beta        0.7    0.734    NA</span></span></code></pre></div>
-<p>The inverse Hessian gives approximate standard errors for the
-coefficients in <code>gamma</code>. Those of <code>delta</code> and
-<code>beta</code> are left out, because they are not reliable here. The
-log-likelihood is almost flat along a curve that joins the negative
-binomial of type 1 to the generalized Poisson, and is far from
-quadratic. A profile likelihood is the better tool for these two
-parameters; <code><a href="../articles/fitting-counts.html">vignette("fitting-counts")</a></code> gives an example and
-treats tests at the boundary.</p>
-</div>
-<div class="section level2">
-<h2 id="checking-the-derivatives">Checking the derivatives<a class="anchor" aria-label="anchor" href="#checking-the-derivatives"></a>
-</h2>
-<p>Two checks belong in the tests of any package of this kind. The first
-compares the value with an independent computation, here
-<code><a href="../reference/lkd.html">dlkd()</a></code>.</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">th</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">par</span></span>
-<span><span class="va">mu</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/drop.html" class="external-link">drop</a></span><span class="op">(</span><span class="va">X</span> <span class="op"><a href="https://rdrr.io/r/base/matmult.html" class="external-link">%*%</a></span> <span class="va">th</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">]</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">phi</span> <span class="op">&lt;-</span> <span class="op">(</span><span class="fl">1</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">th</span><span class="op">[[</span><span class="st">"delta"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">th</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/all.equal.html" class="external-link">all.equal</a></span><span class="op">(</span><span class="fu">nll</span><span class="op">(</span><span class="va">th</span><span class="op">)</span>, <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">mu</span>, <span class="va">phi</span>, <span class="va">th</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
-<p>The second compares the derivatives with numerical ones, at a point
-other than the estimate, where an error in the gradient is not hidden by
-its zeros. The Hessian is compared with the numerical derivative of the
-gradient. The largest difference, relative to the largest entry, has to
-be below <code>1e-6</code>.</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/ns-load.html" class="external-link">requireNamespace</a></span><span class="op">(</span><span class="st">"numDeriv"</span>, quietly <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="va">th</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.5</span>, <span class="op">-</span><span class="fl">0.2</span>, <span class="fl">0.5</span>, <span class="fl">0.4</span><span class="op">)</span></span>
-<span>  <span class="va">g</span> <span class="op">&lt;-</span> <span class="fu">gradient</span><span class="op">(</span><span class="va">th</span><span class="op">)</span></span>
-<span>  <span class="va">H</span> <span class="op">&lt;-</span> <span class="fu">hessian</span><span class="op">(</span><span class="va">th</span><span class="op">)</span></span>
-<span>  <span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>gradient <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">g</span> <span class="op">-</span> <span class="fu">numDeriv</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/numDeriv/man/grad.html" class="external-link">grad</a></span><span class="op">(</span><span class="va">nll</span>, <span class="va">th</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">g</span><span class="op">)</span><span class="op">)</span>,</span>
-<span>          hessian <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">H</span> <span class="op">-</span> <span class="fu">numDeriv</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/numDeriv/man/jacobian.html" class="external-link">jacobian</a></span><span class="op">(</span><span class="va">gradient</span>, <span class="va">th</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">H</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">1e-6</span><span class="op">)</span></span>
+<p>where the subscripts are the derivatives returned by the header. In
+<code>lkd_nll()</code> these factors are the matrix <code>J</code>, and
+the Hessian is <code>J h J'</code>, with <code>h</code> the Hessian
+returned by the header, plus the first derivatives multiplied by the
+second derivatives of <code>mu</code> and <code>phi</code>. An invalid
+count makes the objective infinite, so that the optimizer rejects the
+step.</p>
+<p>The data <code>NMES1988</code> of the package AER come from a survey
+of the United States in 1987 and 1988: 4406 people aged 66 or more, all
+covered by Medicare. The response is the number of visits to a
+physician’s office, and the covariates are those of Zeileis, Kleiber and
+Jackman (2008): hospital stays, self-perceived health (average is the
+reference), number of chronic conditions, gender, years of education and
+private insurance.</p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/data.html" class="external-link">data</a></span><span class="op">(</span><span class="st">"NMES1988"</span>, package <span class="op">=</span> <span class="st">"AER"</span><span class="op">)</span></span>
+<span><span class="va">form</span> <span class="op">&lt;-</span> <span class="va">visits</span> <span class="op">~</span> <span class="va">hospital</span> <span class="op">+</span> <span class="va">health</span> <span class="op">+</span> <span class="va">chronic</span> <span class="op">+</span> <span class="va">gender</span> <span class="op">+</span> <span class="va">school</span> <span class="op">+</span> <span class="va">insurance</span></span>
+<span><span class="va">X</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/model.matrix.html" class="external-link">model.matrix</a></span><span class="op">(</span><span class="va">form</span>, <span class="va">NMES1988</span><span class="op">)</span></span>
+<span><span class="va">y</span> <span class="op">&lt;-</span> <span class="va">NMES1988</span><span class="op">$</span><span class="va">visits</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>n <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, mean <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, index <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/cor.html" class="external-link">var</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, zeros <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">y</span> <span class="op">==</span> <span class="fl">0</span><span class="op">)</span><span class="op">)</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="co">#&gt;       n    mean   index   zeros </span></span>
+<span><span class="co">#&gt; 4406.00    5.77    7.91    0.16</span></span></code></pre></div>
+<p>The variance is almost eight times the mean. The function below fits
+the model to counts <code>y</code> without missing values. For counts
+with different exposures, pass the logarithm of the exposure as
+<code>offset</code>. A Poisson regression gives the starting values of
+<code>gamma</code>, and several values of <code>beta</code> are tried,
+because the likelihood need not have a single maximum. The argument
+<code>fixed</code> holds coordinates at given values, by name.</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit_lkd</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">y</span>, <span class="va">X</span>, <span class="va">Z</span>, <span class="va">offset</span> <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">)</span>, <span class="va">fixed</span> <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>                    <span class="va">beta</span> <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.1</span>, <span class="fl">0.3</span>, <span class="fl">0.6</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="va">y</span> <span class="op">&gt;=</span> <span class="fl">0</span>, <span class="va">y</span> <span class="op">==</span> <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span>, <span class="op">!</span><span class="fu"><a href="https://rdrr.io/r/base/NULL.html" class="external-link">is.null</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">X</span><span class="op">)</span><span class="op">)</span>, <span class="op">!</span><span class="fu"><a href="https://rdrr.io/r/base/NULL.html" class="external-link">is.null</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">Z</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="va">gamma</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm.fit</a></span><span class="op">(</span><span class="va">X</span>, <span class="va">y</span>, family <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/family.html" class="external-link">poisson</a></span><span class="op">(</span><span class="op">)</span>, offset <span class="op">=</span> <span class="va">offset</span><span class="op">)</span><span class="op">$</span><span class="va">coefficients</span></span>
+<span>  <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/NA.html" class="external-link">anyNA</a></span><span class="op">(</span><span class="va">gamma</span><span class="op">)</span><span class="op">)</span> <span class="kw"><a href="https://rdrr.io/r/base/stop.html" class="external-link">stop</a></span><span class="op">(</span><span class="st">"the columns of 'X' are linearly dependent"</span><span class="op">)</span></span>
+<span>  <span class="va">start</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">gamma</span>, <span class="fu"><a href="https://rdrr.io/r/stats/setNames.html" class="external-link">setNames</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">ncol</a></span><span class="op">(</span><span class="va">Z</span><span class="op">)</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste0</a></span><span class="op">(</span><span class="st">"delta."</span>, <span class="fu"><a href="https://rdrr.io/r/base/colnames.html" class="external-link">colnames</a></span><span class="op">(</span><span class="va">Z</span><span class="op">)</span><span class="op">)</span><span class="op">)</span>, beta <span class="op">=</span> <span class="fl">0</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">fixed</span><span class="op">)</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">start</span><span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="va">start</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">fixed</span><span class="op">)</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="va">fixed</span></span>
+<span>  <span class="va">free</span> <span class="op">&lt;-</span> <span class="op">!</span><span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">start</span><span class="op">)</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">fixed</span><span class="op">)</span></span>
+<span>  <span class="va">full</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/replace.html" class="external-link">replace</a></span><span class="op">(</span><span class="va">start</span>, <span class="va">free</span>, <span class="va">th</span><span class="op">)</span></span>
+<span>  <span class="va">value</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="fu">full</span><span class="op">(</span><span class="va">th</span><span class="op">)</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="va">Z</span>, <span class="va">offset</span>, <span class="fl">0</span><span class="op">)</span><span class="op">$</span><span class="va">value</span></span>
+<span>  <span class="va">gradient</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="fu">full</span><span class="op">(</span><span class="va">th</span><span class="op">)</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="va">Z</span>, <span class="va">offset</span>, <span class="fl">1</span><span class="op">)</span><span class="op">$</span><span class="va">gradient</span><span class="op">[</span><span class="va">free</span><span class="op">]</span></span>
+<span>  <span class="va">hessian</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="fu">full</span><span class="op">(</span><span class="va">th</span><span class="op">)</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="va">Z</span>, <span class="va">offset</span>, <span class="fl">2</span><span class="op">)</span><span class="op">$</span><span class="va">hessian</span><span class="op">[</span><span class="va">free</span>, <span class="va">free</span><span class="op">]</span></span>
+<span>  <span class="va">last</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">start</span><span class="op">)</span></span>
+<span>  <span class="va">runs</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="va">beta</span>, <span class="kw">function</span><span class="op">(</span><span class="va">b</span><span class="op">)</span> <span class="op">{</span></span>
+<span>    <span class="fu"><a href="https://rdrr.io/r/stats/nlminb.html" class="external-link">nlminb</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/replace.html" class="external-link">replace</a></span><span class="op">(</span><span class="va">start</span>, <span class="va">last</span>, <span class="va">b</span><span class="op">)</span><span class="op">[</span><span class="va">free</span><span class="op">]</span>, <span class="va">value</span>, <span class="va">gradient</span>, <span class="va">hessian</span>, <span class="co"># phi is infinite at beta = 1</span></span>
+<span>           lower <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="op">-</span><span class="cn">Inf</span>, <span class="va">last</span> <span class="op">-</span> <span class="fl">1</span><span class="op">)</span>, <span class="fl">0</span><span class="op">)</span><span class="op">[</span><span class="va">free</span><span class="op">]</span>, upper <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="cn">Inf</span>, <span class="va">last</span> <span class="op">-</span> <span class="fl">1</span><span class="op">)</span>, <span class="fl">0.999</span><span class="op">)</span><span class="op">[</span><span class="va">free</span><span class="op">]</span><span class="op">)</span></span>
+<span>  <span class="op">}</span><span class="op">)</span></span>
+<span>  <span class="va">values</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">runs</span>, <span class="va">`[[`</span>, <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span>, <span class="st">"objective"</span><span class="op">)</span></span>
+<span>  <span class="va">best</span> <span class="op">&lt;-</span> <span class="va">runs</span><span class="op">[[</span><span class="fu"><a href="https://rdrr.io/r/base/which.min.html" class="external-link">which.min</a></span><span class="op">(</span><span class="va">values</span><span class="op">)</span><span class="op">]</span><span class="op">]</span><span class="op">$</span><span class="va">par</span></span>
+<span>  <span class="va">H</span> <span class="op">&lt;-</span> <span class="fu">hessian</span><span class="op">(</span><span class="va">best</span><span class="op">)</span></span>
+<span>  <span class="va">root</span> <span class="op">&lt;-</span> <span class="kw"><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/chol.html" class="external-link">chol</a></span><span class="op">(</span><span class="va">H</span><span class="op">)</span>, error <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">e</span><span class="op">)</span> <span class="cn">NULL</span><span class="op">)</span> <span class="co"># NULL unless positive definite</span></span>
+<span>  <span class="va">newton</span> <span class="op">&lt;-</span> <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/NULL.html" class="external-link">is.null</a></span><span class="op">(</span><span class="va">root</span><span class="op">)</span><span class="op">)</span> <span class="cn">Inf</span> <span class="kw">else</span> <span class="fu"><a href="https://rdrr.io/r/base/backsolve.html" class="external-link">backsolve</a></span><span class="op">(</span><span class="va">root</span>, <span class="fu">gradient</span><span class="op">(</span><span class="va">best</span><span class="op">)</span>, transpose <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span>  <span class="va">par</span> <span class="op">&lt;-</span> <span class="fu">full</span><span class="op">(</span><span class="va">best</span><span class="op">)</span></span>
+<span>  <span class="va">delta</span> <span class="op">&lt;-</span> <span class="va">par</span><span class="op">[</span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">ncol</a></span><span class="op">(</span><span class="va">X</span><span class="op">)</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">ncol</a></span><span class="op">(</span><span class="va">Z</span><span class="op">)</span><span class="op">)</span><span class="op">]</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>par <span class="op">=</span> <span class="va">par</span>, logLik <span class="op">=</span> <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">min</a></span><span class="op">(</span><span class="va">values</span><span class="op">)</span>, df <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">free</span><span class="op">)</span>, hessian <span class="op">=</span> <span class="va">H</span>, y <span class="op">=</span> <span class="va">y</span>, X <span class="op">=</span> <span class="va">X</span>, Z <span class="op">=</span> <span class="va">Z</span>,</span>
+<span>       offset <span class="op">=</span> <span class="va">offset</span>,</span>
+<span>       check <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>starts.agree <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/diff.html" class="external-link">diff</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/range.html" class="external-link">range</a></span><span class="op">(</span><span class="va">values</span><span class="op">)</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">1e-4</span>,</span>
+<span>                 no.gain.left <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">newton</span><span class="op">^</span><span class="fl">2</span><span class="op">)</span> <span class="op">/</span> <span class="fl">2</span> <span class="op">&lt;</span> <span class="fl">1e-6</span>,</span>
+<span>                 beta.inside <span class="op">=</span> <span class="st">"beta"</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">fixed</span><span class="op">)</span> <span class="op">||</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">par</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span> <span class="op">-</span> <span class="fl">0.5</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">0.49</span>,</span>
+<span>                 phi.inside <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">min</a></span><span class="op">(</span><span class="va">Z</span> <span class="op"><a href="https://rdrr.io/r/base/matmult.html" class="external-link">%*%</a></span> <span class="va">delta</span><span class="op">)</span> <span class="op">&gt;</span> <span class="op">-</span><span class="fl">7</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">}</span></span>
+<span><span class="va">constant</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span>all <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">y</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="co"># the same dispersion for everybody</span></span>
+<span><span class="va">fit1</span> <span class="op">&lt;-</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="va">X</span>, <span class="va">constant</span><span class="op">)</span></span>
+<span><span class="va">fit1</span><span class="op">$</span><span class="va">check</span></span>
+<span><span class="co">#&gt; starts.agree no.gain.left  beta.inside   phi.inside </span></span>
+<span><span class="co">#&gt;         TRUE         TRUE         TRUE         TRUE</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">fit1</span><span class="op">$</span><span class="va">par</span>, <span class="fl">3</span><span class="op">)</span></span>
+<span><span class="co">#&gt;     (Intercept)        hospital      healthpoor healthexcellent         chronic </span></span>
+<span><span class="co">#&gt;           1.016           0.135           0.124          -0.256           0.166 </span></span>
+<span><span class="co">#&gt;      gendermale          school    insuranceyes       delta.all            beta </span></span>
+<span><span class="co">#&gt;          -0.137           0.022           0.269          -0.083           0.688</span></span></code></pre></div>
+<p>All four checks have to be <code>TRUE</code>. If the first is not,
+the starts lead to different maxima: try more values of
+<code>beta</code> and keep the best fit. The second uses <span class="math inline">g^\top H^{-1} g / 2</span>, with the gradient <span class="math inline">g</span> and the Hessian <span class="math inline">H</span>, the gain in log-likelihood that another
+Newton step promises, which does not depend on the units of the
+covariates. If only this one fails, center and scale the covariates. The
+third fails if <code>beta</code> ends near 0 or 1. Near 0, fit again
+with <code>fixed = c(beta = 0)</code> and report the generalized
+Poisson; near 1, look for a few very large counts or a missing
+covariate. The last fails if <code>phi</code> is at its minimum for some
+rows, and <code>delta</code> then has no standard error. The data
+suggest the NB1, or, if <code>beta</code> is also near 0, a Poisson or
+underdispersed counts, for which <code><a href="../articles/fitting-counts.html">vignette("fitting-counts")</a></code>
+has a model.</p>
+<p>The code itself needs two more checks, which belong in the tests of
+any package of this kind. The value is compared with
+<code><a href="../reference/lkd.html">dlkd()</a></code>, and the derivatives with numerical ones, at a point
+other than the estimate, where the zeros of the gradient cannot hide an
+error.</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># mu, phi and beta of each row, as dlkd() takes them</span></span>
+<span><span class="va">fitted_par</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">k</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">ncol</a></span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">X</span><span class="op">)</span></span>
+<span>  <span class="va">beta</span> <span class="op">&lt;-</span> <span class="va">fit</span><span class="op">$</span><span class="va">par</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span></span>
+<span>  <span class="va">zeta</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/drop.html" class="external-link">drop</a></span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">Z</span> <span class="op"><a href="https://rdrr.io/r/base/matmult.html" class="external-link">%*%</a></span> <span class="va">fit</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="va">k</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">ncol</a></span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">Z</span><span class="op">)</span><span class="op">)</span><span class="op">]</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>mu <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">offset</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/drop.html" class="external-link">drop</a></span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">X</span> <span class="op"><a href="https://rdrr.io/r/base/matmult.html" class="external-link">%*%</a></span> <span class="va">fit</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="va">k</span><span class="op">]</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>             phi <span class="op">=</span> <span class="op">(</span><span class="fl">1</span> <span class="op">+</span> <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="va">zeta</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="va">beta</span><span class="op">)</span>, beta <span class="op">=</span> <span class="va">beta</span><span class="op">)</span></span>
+<span><span class="op">}</span></span>
+<span><span class="va">p1</span> <span class="op">&lt;-</span> <span class="fu">fitted_par</span><span class="op">(</span><span class="va">fit1</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/all.equal.html" class="external-link">all.equal</a></span><span class="op">(</span><span class="va">fit1</span><span class="op">$</span><span class="va">logLik</span>, <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="va">y</span>, <span class="va">p1</span><span class="op">$</span><span class="va">mu</span>, <span class="va">p1</span><span class="op">$</span><span class="va">phi</span>, <span class="va">p1</span><span class="op">$</span><span class="va">beta</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] TRUE</span></span>
+<span><span class="va">Z</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="va">constant</span>, poor <span class="op">=</span> <span class="va">X</span><span class="op">[</span>, <span class="st">"healthpoor"</span><span class="op">]</span><span class="op">)</span></span>
+<span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/ns-load.html" class="external-link">requireNamespace</a></span><span class="op">(</span><span class="st">"numDeriv"</span>, quietly <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">th</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.1</span>, <span class="fl">0.2</span>, <span class="op">-</span><span class="fl">0.2</span>, <span class="fl">0.1</span>, <span class="op">-</span><span class="fl">0.1</span>, <span class="fl">0.02</span>, <span class="fl">0.2</span>, <span class="fl">0.5</span>, <span class="fl">0.3</span>, <span class="fl">0.4</span><span class="op">)</span></span>
+<span>  <span class="va">at</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">th</span>, <span class="va">order</span><span class="op">)</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="va">th</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="va">Z</span>, <span class="fl">0</span> <span class="op">*</span> <span class="va">y</span>, <span class="va">order</span><span class="op">)</span></span>
+<span>  <span class="va">d</span> <span class="op">&lt;-</span> <span class="fu">at</span><span class="op">(</span><span class="va">th</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span>  <span class="va">g</span> <span class="op">&lt;-</span> <span class="fu">numDeriv</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/numDeriv/man/grad.html" class="external-link">grad</a></span><span class="op">(</span><span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">at</span><span class="op">(</span><span class="va">th</span>, <span class="fl">0</span><span class="op">)</span><span class="op">$</span><span class="va">value</span>, <span class="va">th</span><span class="op">)</span></span>
+<span>  <span class="va">H</span> <span class="op">&lt;-</span> <span class="fu">numDeriv</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/numDeriv/man/jacobian.html" class="external-link">jacobian</a></span><span class="op">(</span><span class="kw">function</span><span class="op">(</span><span class="va">th</span><span class="op">)</span> <span class="fu">at</span><span class="op">(</span><span class="va">th</span>, <span class="fl">1</span><span class="op">)</span><span class="op">$</span><span class="va">gradient</span>, <span class="va">th</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>gradient <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">gradient</span> <span class="op">-</span> <span class="va">g</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">g</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>          hessian <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">hessian</span> <span class="op">-</span> <span class="va">H</span><span class="op">)</span><span class="op">)</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">H</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">1e-6</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>
 <span><span class="co">#&gt; gradient  hessian </span></span>
 <span><span class="co">#&gt;     TRUE     TRUE</span></span></code></pre></div>
+<p>The search alone does not need the Hessian: in coordinates scaled by
+the Poisson information, <code><a href="https://rdrr.io/r/stats/nlminb.html" class="external-link">nlminb()</a></code> reaches the same maximum
+with the gradient, or with <code><a href="../reference/lkd.html">dlkd()</a></code> and no derivatives. The
+Hessian makes the scaling unnecessary and gives the standard errors, and
+compiled code pays off when a fit is repeated many times.</p>
 </div>
 <div class="section level2">
-<h2 id="truncated-distributions">Truncated distributions<a class="anchor" aria-label="anchor" href="#truncated-distributions"></a>
+<h2 id="is-the-third-parameter-needed">Is the third parameter needed?<a class="anchor" aria-label="anchor" href="#is-the-third-parameter-needed"></a>
+</h2>
+<p>This section compares the fit with simpler models and tests
+<code>beta = 0</code>. The NB1 has <code>delta</code> fixed at -30, and
+the negative binomial of type 2 (NB2), fitted by
+<code><a href="https://rdrr.io/pkg/MASS/man/glm.nb.html" class="external-link">MASS::glm.nb()</a></code>, has the variance
+<code>mu + mu^2 / theta</code> instead of one proportional to the
+mean.</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">poisson1</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm</a></span><span class="op">(</span><span class="va">form</span>, family <span class="op">=</span> <span class="va">poisson</span>, data <span class="op">=</span> <span class="va">NMES1988</span><span class="op">)</span></span>
+<span><span class="va">nb2</span> <span class="op">&lt;-</span> <span class="fu">MASS</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/MASS/man/glm.nb.html" class="external-link">glm.nb</a></span><span class="op">(</span><span class="va">form</span>, data <span class="op">=</span> <span class="va">NMES1988</span><span class="op">)</span></span>
+<span><span class="va">nb1</span> <span class="op">&lt;-</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="va">X</span>, <span class="va">constant</span>, fixed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>delta.all <span class="op">=</span> <span class="op">-</span><span class="fl">30</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">gp</span> <span class="op">&lt;-</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="va">X</span>, <span class="va">constant</span>, fixed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>beta <span class="op">=</span> <span class="fl">0</span><span class="op">)</span>, beta <span class="op">=</span> <span class="fl">0</span><span class="op">)</span></span>
+<span><span class="va">compare</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">logLik</span>, <span class="va">df</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="va">logLik</span>, <span class="va">df</span>, AIC <span class="op">=</span> <span class="fl">2</span> <span class="op">*</span> <span class="va">df</span> <span class="op">-</span> <span class="fl">2</span> <span class="op">*</span> <span class="va">logLik</span><span class="op">)</span>, <span class="fl">1</span><span class="op">)</span></span>
+<span><span class="fu">compare</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>poisson <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/logLik.html" class="external-link">logLik</a></span><span class="op">(</span><span class="va">poisson1</span><span class="op">)</span>, nb2 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/logLik.html" class="external-link">logLik</a></span><span class="op">(</span><span class="va">nb2</span><span class="op">)</span>, nb1 <span class="op">=</span> <span class="va">nb1</span><span class="op">$</span><span class="va">logLik</span>,</span>
+<span>          gen.poisson <span class="op">=</span> <span class="va">gp</span><span class="op">$</span><span class="va">logLik</span>, lkd <span class="op">=</span> <span class="va">fit1</span><span class="op">$</span><span class="va">logLik</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">8</span>, <span class="fl">9</span>, <span class="va">nb1</span><span class="op">$</span><span class="va">df</span>, <span class="va">gp</span><span class="op">$</span><span class="va">df</span>, <span class="va">fit1</span><span class="op">$</span><span class="va">df</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt;               logLik df     AIC</span></span>
+<span><span class="co">#&gt; poisson     -17971.6  8 35959.2</span></span>
+<span><span class="co">#&gt; nb2         -12170.6  9 24359.1</span></span>
+<span><span class="co">#&gt; nb1         -12140.7  9 24299.4</span></span>
+<span><span class="co">#&gt; gen.poisson -12134.6  9 24287.3</span></span>
+<span><span class="co">#&gt; lkd         -12128.9 10 24277.8</span></span></code></pre></div>
+<p>The three models with a variance proportional to the mean are ahead
+of the NB2, so most of the gain comes from the form of the variance. A
+test tells whether the advantage of the LKD over the generalized Poisson
+could be chance.</p>
+<p>At fixed <code>mu</code> and <code>phi</code>, though not at fixed
+<code>delta</code>, <code>beta</code> moves the distribution from the
+generalized Poisson, at 0, to the NB1, at <code>1 - 1 / phi</code>,
+without changing the mean or the variance. The distribution depends on
+<code>beta</code> through <span class="math inline">\kappa = \beta^2 /
+(1 - \beta)</span>, so that</p>
+<p><span class="math display">\ell_\beta = \frac{\beta (2 - \beta)}{(1 -
+\beta)^2}\, \ell_\kappa,</span></p>
+<p>which is zero at <code>beta = 0</code> for every count, as is the
+information on <code>beta</code>. Hence the best generalized Poisson fit
+has a zero gradient even when a positive <code>beta</code> is better,
+and only a negative eigenvalue of the Hessian of the negative
+log-likelihood shows that it is not a minimum. A Wald test of
+<code>beta = 0</code> has no meaning, but the likelihood ratio test
+does, as a test of <span class="math inline">\kappa = 0</span>. Since
+<span class="math inline">\kappa</span> cannot be negative, the
+statistic is 0 about half of the time under the generalized Poisson, and
+the p-value is half of that of the chi-squared distribution with one
+degree of freedom, as <code><a href="../articles/fitting-counts.html">vignette("fitting-counts")</a></code> explains.
+The figure shows the profile log-likelihood of <code>beta</code>, and
+the parabola that the Hessian at the estimate implies.</p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="va">gp</span><span class="op">$</span><span class="va">par</span>, <span class="va">y</span>, <span class="va">X</span>, <span class="va">constant</span>, <span class="fl">0</span> <span class="op">*</span> <span class="va">y</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="va">se1</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/setNames.html" class="external-link">setNames</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">fit1</span><span class="op">$</span><span class="va">hessian</span><span class="op">)</span><span class="op">)</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/names.html" class="external-link">names</a></span><span class="op">(</span><span class="va">fit1</span><span class="op">$</span><span class="va">par</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">k</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">ncol</a></span><span class="op">(</span><span class="va">X</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>zero.gradient <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">gradient</span><span class="op">)</span> <span class="op">*</span> <span class="va">se1</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">1e-3</span>, <span class="co"># free of the units of X</span></span>
+<span>  negative.eigenvalue <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">min</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/eigen.html" class="external-link">eigen</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">hessian</span><span class="op">)</span><span class="op">$</span><span class="va">values</span><span class="op">)</span> <span class="op">&lt;</span> <span class="fl">0</span><span class="op">)</span></span>
+<span><span class="co">#&gt;       zero.gradient negative.eigenvalue </span></span>
+<span><span class="co">#&gt;                TRUE                TRUE</span></span>
+<span><span class="va">lr</span> <span class="op">&lt;-</span> <span class="fl">2</span> <span class="op">*</span> <span class="op">(</span><span class="va">fit1</span><span class="op">$</span><span class="va">logLik</span> <span class="op">-</span> <span class="va">gp</span><span class="op">$</span><span class="va">logLik</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>statistic <span class="op">=</span> <span class="va">lr</span>, p.value <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/Chisquare.html" class="external-link">pchisq</a></span><span class="op">(</span><span class="va">lr</span>, <span class="fl">1</span>, lower.tail <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span> <span class="op">/</span> <span class="fl">2</span>,</span>
+<span>        gamma.change <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="op">(</span><span class="va">gp</span><span class="op">$</span><span class="va">par</span> <span class="op">-</span> <span class="va">fit1</span><span class="op">$</span><span class="va">par</span><span class="op">)</span> <span class="op">/</span> <span class="va">se1</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="va">k</span><span class="op">]</span><span class="op">)</span><span class="op">)</span>, <span class="fl">4</span><span class="op">)</span> <span class="co"># in standard errors</span></span>
+<span><span class="co">#&gt;    statistic      p.value gamma.change </span></span>
+<span><span class="co">#&gt;      11.4601       0.0004       0.2353</span></span>
+<span><span class="va">grid</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">0.6</span>, by <span class="op">=</span> <span class="fl">0.1</span><span class="op">)</span>, <span class="fl">0.65</span>, <span class="fl">0.7</span>, <span class="fl">0.75</span>, <span class="fl">0.775</span>, <span class="fl">0.8</span><span class="op">)</span></span>
+<span><span class="va">profile</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">grid</span>, <span class="kw">function</span><span class="op">(</span><span class="va">b</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="va">X</span>, <span class="va">constant</span>, fixed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>beta <span class="op">=</span> <span class="va">b</span><span class="op">)</span>, beta <span class="op">=</span> <span class="va">b</span><span class="op">)</span><span class="op">$</span><span class="va">logLik</span> <span class="op">-</span> <span class="va">fit1</span><span class="op">$</span><span class="va">logLik</span></span>
+<span><span class="op">}</span>, <span class="fl">0</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">grid</span>, <span class="va">profile</span>, type <span class="op">=</span> <span class="st">"b"</span>, pch <span class="op">=</span> <span class="fl">16</span>, col <span class="op">=</span> <span class="st">"#0072B2"</span>, xlab <span class="op">=</span> <span class="st">"beta"</span>, ylim <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">10</span>, <span class="fl">0</span><span class="op">)</span>,</span>
+<span>     ylab <span class="op">=</span> <span class="st">"log-likelihood - maximum"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/curve.html" class="external-link">curve</a></span><span class="op">(</span><span class="op">-</span><span class="op">(</span><span class="va">x</span> <span class="op">-</span> <span class="va">fit1</span><span class="op">$</span><span class="va">par</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span> <span class="op">/</span> <span class="op">(</span><span class="fl">2</span> <span class="op">*</span> <span class="va">se1</span><span class="op">[[</span><span class="st">"beta"</span><span class="op">]</span><span class="op">]</span><span class="op">^</span><span class="fl">2</span><span class="op">)</span>, add <span class="op">=</span> <span class="cn">TRUE</span>, lty <span class="op">=</span> <span class="fl">2</span>, lwd <span class="op">=</span> <span class="fl">2</span>,</span>
+<span>      col <span class="op">=</span> <span class="st">"#D55E00"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/abline.html" class="external-link">abline</a></span><span class="op">(</span>h <span class="op">=</span> <span class="op">-</span><span class="fu"><a href="https://rdrr.io/r/stats/Chisquare.html" class="external-link">qchisq</a></span><span class="op">(</span><span class="fl">0.95</span>, <span class="fl">1</span><span class="op">)</span> <span class="op">/</span> <span class="fl">2</span>, lty <span class="op">=</span> <span class="fl">3</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/legend.html" class="external-link">legend</a></span><span class="op">(</span><span class="st">"bottomleft"</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"profile"</span>, <span class="st">"from the Hessian"</span>, <span class="st">"95% limit"</span><span class="op">)</span>, bty <span class="op">=</span> <span class="st">"n"</span>,</span>
+<span>       lty <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, lwd <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">2</span>, <span class="fl">1</span><span class="op">)</span>, pch <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">16</span>, <span class="cn">NA</span>, <span class="cn">NA</span><span class="op">)</span>, col <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"#0072B2"</span>, <span class="st">"#D55E00"</span>, <span class="st">"black"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<p><img src="cpp-interface_files/figure-html/unnamed-chunk-7-1.png" class="r-plt" alt="Profile log-likelihood of beta relative to its maximum. It is about 6 units below the maximum and flat at beta 0, rises slowly to the maximum near 0.69 and falls quickly after 0.75. The parabola from the Hessian is symmetric and far too narrow on the left." width="672"></p>
+<p>The data do ask for a positive <code>beta</code>: the p-value is far
+below the usual levels, and the profile at 0 is far below the 95% limit.
+The coefficients in <code>gamma</code> hardly notice, with changes of
+less than a quarter of a standard error. An interval for
+<code>beta</code> should be read from the profile, which the parabola
+does not follow.</p>
+</div>
+<div class="section level2">
+<h2 id="reading-the-fitted-model">Reading the fitted model<a class="anchor" aria-label="anchor" href="#reading-the-fitted-model"></a>
+</h2>
+<p>Before the coefficients are read, the variance has to be checked,
+since it decides the weight of each person in the fit. Under the model
+the mean of <code>(y - mu)^2 / mu</code>, the index below, is
+<code>phi</code> in every group. The table compares both by health, for
+the fit above (1) and for a second one (2) that gives the people in poor
+health a dispersion index of their own, by one more column in
+<code>Z</code>.</p>
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit2</span> <span class="op">&lt;-</span> <span class="fu">fit_lkd</span><span class="op">(</span><span class="va">y</span>, <span class="va">X</span>, <span class="va">Z</span><span class="op">)</span> <span class="co"># Z has the intercept and the indicator of poor health</span></span>
+<span><span class="va">fit2</span><span class="op">$</span><span class="va">check</span></span>
+<span><span class="co">#&gt; starts.agree no.gain.left  beta.inside   phi.inside </span></span>
+<span><span class="co">#&gt;         TRUE         TRUE         TRUE         TRUE</span></span>
+<span><span class="va">p2</span> <span class="op">&lt;-</span> <span class="fu">fitted_par</span><span class="op">(</span><span class="va">fit2</span><span class="op">)</span></span>
+<span><span class="va">index</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">p</span><span class="op">)</span> <span class="op">(</span><span class="va">y</span> <span class="op">-</span> <span class="va">p</span><span class="op">$</span><span class="va">mu</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span> <span class="op">/</span> <span class="va">p</span><span class="op">$</span><span class="va">mu</span></span>
+<span><span class="va">columns</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span>observed <span class="op">=</span> <span class="va">y</span>, mean.1 <span class="op">=</span> <span class="va">p1</span><span class="op">$</span><span class="va">mu</span>, index.1 <span class="op">=</span> <span class="fu">index</span><span class="op">(</span><span class="va">p1</span><span class="op">)</span>, phi.1 <span class="op">=</span> <span class="va">p1</span><span class="op">$</span><span class="va">phi</span>,</span>
+<span>                 mean.2 <span class="op">=</span> <span class="va">p2</span><span class="op">$</span><span class="va">mu</span>, index.2 <span class="op">=</span> <span class="fu">index</span><span class="op">(</span><span class="va">p2</span><span class="op">)</span>, phi.2 <span class="op">=</span> <span class="va">p2</span><span class="op">$</span><span class="va">phi</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/apply.html" class="external-link">apply</a></span><span class="op">(</span><span class="va">columns</span>, <span class="fl">2</span>, <span class="va">tapply</span>, <span class="va">NMES1988</span><span class="op">$</span><span class="va">health</span>, <span class="va">mean</span><span class="op">)</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="co">#&gt;           observed mean.1 index.1 phi.1 mean.2 index.2 phi.2</span></span>
+<span><span class="co">#&gt; poor          8.90   8.04   10.91  6.15   8.85    9.91  9.19</span></span>
+<span><span class="co">#&gt; average       5.51   5.61    6.20  6.15   5.49    6.34  5.65</span></span>
+<span><span class="co">#&gt; excellent     3.43   3.84    5.92  6.15   3.73    6.06  5.65</span></span>
+<span><span class="fu">compare</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>one.phi <span class="op">=</span> <span class="va">fit1</span><span class="op">$</span><span class="va">logLik</span>, two.phi <span class="op">=</span> <span class="va">fit2</span><span class="op">$</span><span class="va">logLik</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">fit1</span><span class="op">$</span><span class="va">df</span>, <span class="va">fit2</span><span class="op">$</span><span class="va">df</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt;           logLik df     AIC</span></span>
+<span><span class="co">#&gt; one.phi -12128.9 10 24277.8</span></span>
+<span><span class="co">#&gt; two.phi -12113.6 11 24249.2</span></span></code></pre></div>
+<p>With one dispersion index, the people in poor health vary much more
+than the model allows, and their fitted mean is too low. With two, the
+fitted means are closer to the observed ones, and the AIC falls by
+almost 30 units, a little flattered by a choice made after a look at the
+data.</p>
+<p>The rate ratios are <code>exp(gamma)</code>. The inverse Hessian
+<span class="math inline">H^{-1}</span> gives standard errors that rely
+on the whole distribution. The sandwich <span class="math inline">H^{-1}
+\left(\sum_i s_i s_i^\top\right) H^{-1}</span>, with <span class="math inline">s_i</span> the score of person <span class="math inline">i</span>, does not need the information identity,
+which holds only if the model is correct.</p>
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">sandwich_lkd</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="va">scores</span> <span class="op">&lt;-</span> <span class="fu">lkd_nll</span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">par</span>, <span class="va">fit</span><span class="op">$</span><span class="va">y</span>, <span class="va">fit</span><span class="op">$</span><span class="va">X</span>, <span class="va">fit</span><span class="op">$</span><span class="va">Z</span>, <span class="va">fit</span><span class="op">$</span><span class="va">offset</span>, <span class="fl">1</span><span class="op">)</span><span class="op">$</span><span class="va">scores</span></span>
+<span>  <span class="va">bread</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">fit</span><span class="op">$</span><span class="va">hessian</span><span class="op">)</span></span>
+<span>  <span class="va">bread</span> <span class="op"><a href="https://rdrr.io/r/base/matmult.html" class="external-link">%*%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/crossprod.html" class="external-link">crossprod</a></span><span class="op">(</span><span class="va">scores</span><span class="op">)</span> <span class="op"><a href="https://rdrr.io/r/base/matmult.html" class="external-link">%*%</a></span> <span class="va">bread</span> <span class="co"># for a fit without 'fixed'</span></span>
+<span><span class="op">}</span></span>
+<span><span class="va">gamma</span> <span class="op">&lt;-</span> <span class="va">fit2</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="va">k</span><span class="op">]</span></span>
+<span><span class="va">se</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu">sandwich_lkd</span><span class="op">(</span><span class="va">fit2</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="va">k</span><span class="op">]</span></span>
+<span><span class="va">ratios</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span>ratio <span class="op">=</span> <span class="va">gamma</span>, lower <span class="op">=</span> <span class="va">gamma</span> <span class="op">-</span> <span class="fl">1.96</span> <span class="op">*</span> <span class="va">se</span>, upper <span class="op">=</span> <span class="va">gamma</span> <span class="op">+</span> <span class="fl">1.96</span> <span class="op">*</span> <span class="va">se</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>                se.sandwich.model <span class="op">=</span> <span class="va">se</span> <span class="op">/</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">fit2</span><span class="op">$</span><span class="va">hessian</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="va">k</span><span class="op">]</span>,</span>
+<span>                <span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">cbind</a></span><span class="op">(</span>one.phi <span class="op">=</span> <span class="va">fit1</span><span class="op">$</span><span class="va">par</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="va">k</span><span class="op">]</span>, nb2 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">nb2</span><span class="op">)</span>, poisson <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">poisson1</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="va">ratios</span><span class="op">[</span><span class="op">-</span><span class="fl">1</span>, <span class="op">]</span>, <span class="fl">2</span><span class="op">)</span></span>
+<span><span class="co">#&gt;                 ratio lower upper se.sandwich.model one.phi  nb2 poisson</span></span>
+<span><span class="co">#&gt; hospital         1.15  1.11  1.19              1.39    1.14 1.24    1.18</span></span>
+<span><span class="co">#&gt; healthpoor       1.26  1.14  1.40              1.03    1.13 1.36    1.28</span></span>
+<span><span class="co">#&gt; healthexcellent  0.77  0.70  0.85              0.91    0.77 0.71    0.70</span></span>
+<span><span class="co">#&gt; chronic          1.19  1.16  1.21              1.10    1.18 1.19    1.16</span></span>
+<span><span class="co">#&gt; gendermale       0.87  0.83  0.92              1.02    0.87 0.88    0.89</span></span>
+<span><span class="co">#&gt; school           1.02  1.02  1.03              1.05    1.02 1.03    1.03</span></span>
+<span><span class="co">#&gt; insuranceyes     1.32  1.22  1.42              1.09    1.31 1.25    1.22</span></span></code></pre></div>
+<p>With the other covariates equal, people in poor health have about 26%
+more visits than those in average health, with a 95% interval from 14%
+to 40%. Each chronic condition goes with 19% more visits, and private
+insurance with 32% more. These are associations in a survey, not effects
+of an intervention. The fourth column divides the sandwich standard
+errors by those of the Hessian. The ratio for hospital stays, about 1.4,
+warns that the model does not describe that part of the data well.</p>
+<p>The last columns show how much the answer depends on the model: the
+ratio for poor health is 1.13 with a single dispersion index, 1.26 here,
+1.28 in the Poisson and 1.36 in the NB2. The sandwich does not correct
+such differences. The Poisson coefficients are consistent whenever the
+mean is right, while those of the LKD can be biased if the distribution
+is wrong. A large distance between the two, as with one dispersion
+index, calls for another look at the variance.</p>
+<p>The sum of the fitted probabilities of 0 over all people is the
+expected number without a visit.</p>
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>observed <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">y</span> <span class="op">==</span> <span class="fl">0</span><span class="op">)</span>, nb2 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/NegBinomial.html" class="external-link">dnbinom</a></span><span class="op">(</span><span class="fl">0</span>, mu <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted</a></span><span class="op">(</span><span class="va">nb2</span><span class="op">)</span>, size <span class="op">=</span> <span class="va">nb2</span><span class="op">$</span><span class="va">theta</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>        lkd <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">0</span>, <span class="va">p2</span><span class="op">$</span><span class="va">mu</span>, <span class="va">p2</span><span class="op">$</span><span class="va">phi</span>, <span class="va">p2</span><span class="op">$</span><span class="va">beta</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; observed      nb2      lkd </span></span>
+<span><span class="co">#&gt;      683      608      617</span></span></code></pre></div>
+<p>Both models expect too few. A hurdle model treats the step from no
+visit to the first one apart, and it fits better here: the hurdle NB2
+with these covariates, without health in the part for the zeros, has a
+log-likelihood of -12090.1 with 15 parameters (Zeileis, Kleiber and
+Jackman, 2008, Table 2, in the version that comes with the package
+pscl), an AIC of 24210. The headers can serve for it as well: the
+positive counts have the log mass <span class="math inline">\ell(y) -
+\log\{1 - f(0)\}</span>, with derivatives from two calls of
+<code>derivs_orth()</code>, at <code>y</code> and at 0.</p>
+</div>
+<div class="section level2">
+<h2 id="truncated-and-bounded-distributions">Truncated and bounded distributions<a class="anchor" aria-label="anchor" href="#truncated-and-bounded-distributions"></a>
 </h2>
 <p>Underdispersion, <code>phi &lt; 1</code>, and every other
 <code>phi</code> below the minimum lead to a finite support.
-<code>eval_trunc_orth()</code> gives the normalized distribution on it.
-The log mass is now <code>ll_trunc</code>, the fields of the derivatives
-have the same names, and four fields describe the distribution: the last
-count <code>t_used</code>, the logarithm of the normalizing constant
-<code>log_Kt</code>, the mean <code>mu_t</code> and the variance
-<code>var_t</code>. For an infinite support <code>t_used</code> is
--1.</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="fu">lkd_trunc</span><span class="op">(</span><span class="fl">2</span>, mu <span class="op">=</span> <span class="fl">2</span>, phi <span class="op">=</span> <span class="fl">0.4</span>, beta <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">6</span><span class="op">]</span><span class="op">)</span></span>
-<span><span class="co">#&gt; List of 6</span></span>
-<span><span class="co">#&gt;  $ valid       : logi TRUE</span></span>
-<span><span class="co">#&gt;  $ value       : num -0.871</span></span>
-<span><span class="co">#&gt;  $ last        : int 4</span></span>
-<span><span class="co">#&gt;  $ log.constant: num 0.00207</span></span>
-<span><span class="co">#&gt;  $ mean        : num 2.01</span></span>
-<span><span class="co">#&gt;  $ variance    : num 0.815</span></span></code></pre></div>
-<p>The mean is in general not <code>mu</code>, so a regression
-coefficient of <code>log(mu)</code> does not act exactly on the mean of
-the truncated distribution. The derivatives include those of the
-normalizing constant, a sum over the support that is computed again in
-each call. A count after the end of the support has <code>valid</code>
-false and a log mass of <code>-Inf</code>, and the four fields above
-cannot be used then; <code>xmax_support_orth()</code> gives the last
-count from the parameters. The likelihood of a sample is therefore zero
-where any observed count is outside its support, and starting values
-must avoid that region.</p>
-<p>The support also changes with the parameters. With
-<code>0 &lt;= beta &lt; 1</code>, a count <code>m</code> above
-<code>mu</code> and 1 enters when <code>phi</code> exceeds the value
-given in <code><a href="../reference/lkd.html">?dlkd</a></code>. At that point the log mass is continuous,
+<code>eval_trunc_orth()</code> gives the distribution normalized on it:
+the log mass <code>ll_trunc</code>, the last count <code>t_used</code>,
+the mean <code>mu_t</code>, in general not <code>mu</code>, and the
+derivatives. An optional last argument is an upper truncation point, the
+<code>t.cap</code> of <code><a href="../reference/lkd.html">dlkd()</a></code>. A count after the end of the
+support has a log mass of <code>-Inf</code>, so starting values must
+give a support that contains all observed counts.</p>
+<p>With <code>0 &lt;= beta &lt; 1</code>, a count <code>m</code> above
+<code>mu</code> and 1 enters the support when <code>phi</code> exceeds
+the value given in <code><a href="../reference/lkd.html">?dlkd</a></code>. The log mass is continuous there,
 but its derivatives can jump.</p>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">m</span> <span class="op">&lt;-</span> <span class="fl">4</span><span class="op">:</span><span class="fl">6</span></span>
-<span><span class="va">change</span> <span class="op">&lt;-</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="fl">0.5</span><span class="op">)</span> <span class="op">*</span> <span class="op">(</span><span class="op">(</span><span class="va">m</span> <span class="op">-</span> <span class="fl">2</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">0.5</span> <span class="op">+</span> <span class="op">(</span><span class="fl">1</span> <span class="op">-</span> <span class="fl">0.5</span><span class="op">)</span> <span class="op">*</span> <span class="va">m</span><span class="op">)</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span></span>
-<span><span class="va">phi</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0.2</span>, <span class="fl">0.75</span>, by <span class="op">=</span> <span class="fl">0.0025</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="va">phi</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0.2</span>, <span class="fl">0.75</span>, by <span class="op">=</span> <span class="fl">0.0025</span><span class="op">)</span></span>
 <span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="va">phi</span>, <span class="kw">function</span><span class="op">(</span><span class="va">f</span><span class="op">)</span> <span class="fu">lkd_trunc</span><span class="op">(</span><span class="fl">2</span>, mu <span class="op">=</span> <span class="fl">2</span>, phi <span class="op">=</span> <span class="va">f</span>, beta <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">last</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">sapply</a></span><span class="op">(</span><span class="va">d</span>, <span class="va">`[[`</span>, <span class="st">"last"</span><span class="op">)</span></span>
-<span><span class="va">value</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">sapply</a></span><span class="op">(</span><span class="va">d</span>, <span class="va">`[[`</span>, <span class="st">"value"</span><span class="op">)</span></span>
-<span><span class="va">slope</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">sapply</a></span><span class="op">(</span><span class="va">d</span>, <span class="kw">function</span><span class="op">(</span><span class="va">z</span><span class="op">)</span> <span class="va">z</span><span class="op">$</span><span class="va">gradient</span><span class="op">[</span><span class="fl">2</span><span class="op">]</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">old</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/graphics/par.html" class="external-link">par</a></span><span class="op">(</span>mfrow <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">2</span><span class="op">)</span>, mar <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">4</span>, <span class="fl">4</span>, <span class="fl">1</span>, <span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">phi</span>, <span class="va">value</span>, type <span class="op">=</span> <span class="st">"l"</span>, lwd <span class="op">=</span> <span class="fl">2</span>, col <span class="op">=</span> <span class="st">"#0072B2"</span>, ylab <span class="op">=</span> <span class="st">"log mass at 2"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/abline.html" class="external-link">abline</a></span><span class="op">(</span>v <span class="op">=</span> <span class="va">change</span>, lty <span class="op">=</span> <span class="fl">3</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">phi</span>, <span class="va">slope</span>, type <span class="op">=</span> <span class="st">"n"</span>, ylab <span class="op">=</span> <span class="st">"derivative in phi"</span><span class="op">)</span></span>
-<span><span class="kw">for</span> <span class="op">(</span><span class="va">k</span> <span class="kw">in</span> <span class="fu"><a href="https://rdrr.io/r/base/unique.html" class="external-link">unique</a></span><span class="op">(</span><span class="va">last</span><span class="op">)</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/graphics/lines.html" class="external-link">lines</a></span><span class="op">(</span><span class="va">phi</span><span class="op">[</span><span class="va">last</span> <span class="op">==</span> <span class="va">k</span><span class="op">]</span>, <span class="va">slope</span><span class="op">[</span><span class="va">last</span> <span class="op">==</span> <span class="va">k</span><span class="op">]</span>, lwd <span class="op">=</span> <span class="fl">2</span>, col <span class="op">=</span> <span class="st">"#D55E00"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/abline.html" class="external-link">abline</a></span><span class="op">(</span>v <span class="op">=</span> <span class="va">change</span>, lty <span class="op">=</span> <span class="fl">3</span><span class="op">)</span></span></code></pre></div>
-<p><img src="cpp-interface_files/figure-html/unnamed-chunk-9-1.png" class="r-plt" alt="Log mass at 2 of the truncated LKD with mu 2 and beta 0.5, and its derivative in phi, against phi. The log mass is continuous; the derivative jumps at the values of phi where the counts 4, 5 and 6 enter the support." width="672"></p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/par.html" class="external-link">par</a></span><span class="op">(</span><span class="va">old</span><span class="op">)</span></span></code></pre></div>
-<p>The analytical derivative is that of the support in use. A numerical
-derivative taken across a change of support mixes the two sides. A
-disagreement there is not a sign of an error in the code.</p>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">side</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">f</span><span class="op">)</span> <span class="fu">lkd_trunc</span><span class="op">(</span><span class="fl">2</span>, mu <span class="op">=</span> <span class="fl">2</span>, phi <span class="op">=</span> <span class="va">f</span>, beta <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span><span class="op">$</span><span class="va">gradient</span><span class="op">[</span><span class="fl">2</span><span class="op">]</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>below <span class="op">=</span> <span class="fu">side</span><span class="op">(</span><span class="va">change</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span> <span class="op">-</span> <span class="fl">1e-9</span><span class="op">)</span>, above <span class="op">=</span> <span class="fu">side</span><span class="op">(</span><span class="va">change</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span> <span class="op">+</span> <span class="fl">1e-9</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;     below     above </span></span>
-<span><span class="co">#&gt; -1.222811 -1.630861</span></span>
-<span><span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/ns-load.html" class="external-link">requireNamespace</a></span><span class="op">(</span><span class="st">"numDeriv"</span>, quietly <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="va">value_at</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">f</span><span class="op">)</span> <span class="fu">lkd_trunc</span><span class="op">(</span><span class="fl">2</span>, mu <span class="op">=</span> <span class="fl">2</span>, phi <span class="op">=</span> <span class="va">f</span>, beta <span class="op">=</span> <span class="fl">0.5</span><span class="op">)</span><span class="op">$</span><span class="va">value</span></span>
-<span>  <span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="fu">numDeriv</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/numDeriv/man/grad.html" class="external-link">grad</a></span><span class="op">(</span><span class="va">value_at</span>, <span class="va">change</span><span class="op">[</span><span class="fl">1</span><span class="op">]</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="op">}</span></span>
-<span><span class="co">#&gt; [1] -1.426837</span></span></code></pre></div>
-<p>The derivative falls where a count enters, and it can go from
-positive to negative there. The maximum of a likelihood can then be at
-such a point, with a gradient that is not small. It is prudent to
-compare several starting values, and not to use the Hessian for standard
+<span><span class="va">last</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">d</span>, <span class="va">`[[`</span>, <span class="fl">1L</span>, <span class="st">"last"</span><span class="op">)</span></span>
+<span><span class="va">slope</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">vapply</a></span><span class="op">(</span><span class="va">d</span>, <span class="kw">function</span><span class="op">(</span><span class="va">z</span><span class="op">)</span> <span class="va">z</span><span class="op">$</span><span class="va">gradient</span><span class="op">[</span><span class="fl">2</span><span class="op">]</span>, <span class="fl">0</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">phi</span>, <span class="va">slope</span>, type <span class="op">=</span> <span class="st">"n"</span>, ylab <span class="op">=</span> <span class="st">"derivative of the log mass at 2"</span><span class="op">)</span></span>
+<span><span class="kw">for</span> <span class="op">(</span><span class="va">t</span> <span class="kw">in</span> <span class="fu"><a href="https://rdrr.io/r/base/unique.html" class="external-link">unique</a></span><span class="op">(</span><span class="va">last</span><span class="op">)</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/graphics/lines.html" class="external-link">lines</a></span><span class="op">(</span><span class="va">phi</span><span class="op">[</span><span class="va">last</span> <span class="op">==</span> <span class="va">t</span><span class="op">]</span>, <span class="va">slope</span><span class="op">[</span><span class="va">last</span> <span class="op">==</span> <span class="va">t</span><span class="op">]</span>, lwd <span class="op">=</span> <span class="fl">2</span>, col <span class="op">=</span> <span class="st">"#0072B2"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/abline.html" class="external-link">abline</a></span><span class="op">(</span>v <span class="op">=</span> <span class="fl">0.5</span> <span class="op">*</span> <span class="op">(</span><span class="op">(</span><span class="fl">4</span><span class="op">:</span><span class="fl">6</span> <span class="op">-</span> <span class="fl">2</span><span class="op">)</span> <span class="op">/</span> <span class="op">(</span><span class="fl">0.5</span> <span class="op">+</span> <span class="fl">0.5</span> <span class="op">*</span> <span class="fl">4</span><span class="op">:</span><span class="fl">6</span><span class="op">)</span><span class="op">)</span><span class="op">^</span><span class="fl">2</span>, lty <span class="op">=</span> <span class="fl">3</span><span class="op">)</span> <span class="co"># where 4, 5 and 6 enter</span></span></code></pre></div>
+<p><img src="cpp-interface_files/figure-html/unnamed-chunk-11-1.png" class="r-plt" alt="Derivative in phi of the log mass at 2 of the truncated LKD with mu 2 and beta 0.5, against phi. It is made of pieces that jump down at the values of phi where the counts 4, 5 and 6 enter the support." width="672"></p>
+<p>The analytical derivative is that of the support in use, and a
+numerical derivative taken across a change of support mixes the two
+sides. As the derivative falls where a count enters, the maximum of a
+likelihood can be at such a point, with a gradient that is not small:
+compare several starting values, and do not use the Hessian for standard
 errors there.</p>
-<p>The last argument of <code>eval_trunc_orth()</code> is an upper
-truncation point. A value of zero or less means none. It applies to
-every <code>phi</code>, and suits counts that cannot exceed a known
-limit, such as days in a week.</p>
-<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>header <span class="op">=</span> <span class="fu">lkd_trunc</span><span class="op">(</span><span class="fl">2</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span>, cap <span class="op">=</span> <span class="fl">7</span><span class="op">)</span><span class="op">$</span><span class="va">value</span>,</span>
-<span>  dlkd <span class="op">=</span> <span class="fu"><a href="../reference/lkd.html">dlkd</a></span><span class="op">(</span><span class="fl">2</span>, mu <span class="op">=</span> <span class="fl">3</span>, phi <span class="op">=</span> <span class="fl">2</span>, beta <span class="op">=</span> <span class="fl">0.3</span>, truncate <span class="op">=</span> <span class="cn">TRUE</span>, t.cap <span class="op">=</span> <span class="fl">7</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;    header      dlkd </span></span>
-<span><span class="co">#&gt; -1.602002 -1.602002</span></span></code></pre></div>
-</div>
-<div class="section level2">
-<h2 id="numbers-of-successes">Numbers of successes<a class="anchor" aria-label="anchor" href="#numbers-of-successes"></a>
-</h2>
-<p>The quasi-Polya distribution of type II is for a number of successes
-out of <code>size</code>. The function <code>qpd2_deriv_scalar()</code>
-follows the same pattern, with the fields <code>dp</code>,
-<code>ds</code>, <code>dr</code> and <code>dpp</code> to
-<code>drr</code> for the derivatives in <code>(p, s, r)</code>. The
-quasi-binomial of type II has <code>r</code> equal to 0.</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu">qpd2_derivs</span><span class="op">(</span><span class="fl">3</span>, size <span class="op">=</span> <span class="fl">10</span>, p <span class="op">=</span> <span class="fl">0.3</span>, s <span class="op">=</span> <span class="fl">0.05</span>, r <span class="op">=</span> <span class="fl">0.02</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>header <span class="op">=</span> <span class="va">d</span><span class="op">$</span><span class="va">value</span>, dqpd2 <span class="op">=</span> <span class="fu"><a href="../reference/qpd2.html">dqpd2</a></span><span class="op">(</span><span class="fl">3</span>, <span class="fl">10</span>, <span class="fl">0.3</span>, s <span class="op">=</span> <span class="fl">0.05</span>, r <span class="op">=</span> <span class="fl">0.02</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt;   header    dqpd2 </span></span>
-<span><span class="co">#&gt; -1.78969 -1.78969</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">signif</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">gradient</span>, <span class="fl">4</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1]  0.7111 -6.2680 -2.9870</span></span></code></pre></div>
-<p>Here <code>valid</code> has another meaning at the extremes. A
-derivative above the largest double is infinite with its sign, and the
-result stays valid, because the value and the other derivatives are
-correct.</p>
-<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu">qpd2_derivs</span><span class="op">(</span><span class="fl">3</span>, size <span class="op">=</span> <span class="fl">10</span>, p <span class="op">=</span> <span class="fl">1e-160</span>, s <span class="op">=</span> <span class="fl">0.05</span>, r <span class="op">=</span> <span class="fl">0.02</span><span class="op">)</span></span>
-<span><span class="va">d</span><span class="op">$</span><span class="va">valid</span></span>
-<span><span class="co">#&gt; [1] TRUE</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">signif</a></span><span class="op">(</span><span class="va">d</span><span class="op">$</span><span class="va">hessian</span>, <span class="fl">4</span><span class="op">)</span></span>
-<span><span class="co">#&gt;         [,1]   [,2]    [,3]</span></span>
-<span><span class="co">#&gt; [1,]    -Inf -166.0  -79.82</span></span>
-<span><span class="co">#&gt; [2,] -166.00 -354.1 -170.90</span></span>
-<span><span class="co">#&gt; [3,]  -79.82 -170.9  -83.06</span></span></code></pre></div>
-<p>The second derivative in <code>p</code> is close to
-<code>-1 / p^2</code>, which is <code>-1e320</code> here. With a logit
-link the chain rule adds <code>p^2</code> times this derivative, about
--1, and <code>p</code> times the first derivative, about 1. The exact
-sum is small, but the computed one is infinite. Code that needs finite
-derivatives has to test them, or to keep the linear predictor in a
-moderate range.</p>
+<p>For a number of successes out of <code>size</code>,
+<code>qpd2_deriv_scalar()</code> gives the log mass of the quasi-Polya
+distribution of type II and its derivatives in <code>(p, s, r)</code>.
+The quasi-binomial of type II has <code>r</code> equal to 0. A
+derivative above the largest double, as for <code>p</code> near 1e-160,
+is infinite with <code>valid</code> still true, so code that needs
+finite derivatives has to test them.</p>
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu">qpd2_derivs</span><span class="op">(</span><span class="fl">3</span>, size <span class="op">=</span> <span class="fl">10</span>, p <span class="op">=</span> <span class="fl">0.3</span>, s <span class="op">=</span> <span class="fl">0.05</span>, r <span class="op">=</span> <span class="fl">0.02</span><span class="op">)</span>, <span class="fl">4</span><span class="op">)</span></span>
+<span><span class="co">#&gt;   value       p       s       r </span></span>
+<span><span class="co">#&gt; -1.7897  0.7111 -6.2683 -2.9874</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Round.html" class="external-link">round</a></span><span class="op">(</span><span class="fu"><a href="../reference/qpd2.html">dqpd2</a></span><span class="op">(</span><span class="fl">3</span>, <span class="fl">10</span>, <span class="fl">0.3</span>, s <span class="op">=</span> <span class="fl">0.05</span>, r <span class="op">=</span> <span class="fl">0.02</span>, log <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>, <span class="fl">4</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] -1.7897</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="notes-for-package-authors">Notes for package authors<a class="anchor" aria-label="anchor" href="#notes-for-package-authors"></a>
 </h2>
-<p>This section collects what the functions used here do not do. They do
-not treat missing values: an <code>NA</code> count is only a negative
-integer for them, so the calling code has to test for it. They expect
-finite and positive <code>mu</code> and <code>phi</code>. The limits
-<code>mu = 0</code> and <code>phi = Inf</code>, which
-<code><a href="../reference/lkd.html">dlkd()</a></code> accepts, are not supported, and <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp()</a></code>
-of an extreme linear predictor leads to them. They give no warnings and
-throw no exceptions: a problem is reported by <code>valid</code>, or by
-<code>NaN</code> and <code>-Inf</code> in the log mass.</p>
-<p>They do not check for user interrupts either. A loop over
-observations should call <code>Rcpp::checkUserInterrupt()</code> from
-time to time, as <code>lkd_nll()</code> does. They do not call the R
-API, so they can be used inside a parallel region. The calls to
+<p>The functions used here expect finite and positive <code>mu</code>
+and <code>phi</code>: the limits <code>mu = 0</code> and
+<code>phi = Inf</code>, which <code><a href="../reference/lkd.html">dlkd()</a></code> accepts, are not
+supported, and <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp()</a></code> of an extreme linear predictor leads
+to them. They give no warnings and throw no exceptions: a problem is
+reported by <code>valid</code>, or by <code>NaN</code> and
+<code>-Inf</code> in the log mass. They do not call the R API and can be
+used inside a parallel region, but calls to
 <code>Rcpp::checkUserInterrupt()</code> and <code>Rcpp::stop()</code>
-must stay outside it, and each thread needs its own sums.</p>
-<p>Finally, the headers do not compile with the option
-<code>-ffast-math</code>, because they need IEEE arithmetic. They become
-part of the package that includes them, so a new version of lagrangedist
-has an effect only after that package is installed again.</p>
+must stay outside it, and each thread needs its own sums. The headers
+need IEEE arithmetic and do not compile with <code>-ffast-math</code>.
+They become part of the package that includes them, so a new version of
+lagrangedist has an effect only after that package is installed
+again.</p>
+</div>
+<div class="section level2">
+<h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>
+</h2>
+<p>Consul, P. C. and Famoye, F. (2006). <em>Lagrangian Probability
+Distributions</em>. Birkhäuser, Boston. <a href="https://doi.org/10.1007/0-8176-4477-6" class="external-link">doi:10.1007/0-8176-4477-6</a></p>
+<p>Zeileis, A., Kleiber, C. and Jackman, S. (2008). Regression models
+for count data in R. <em>Journal of Statistical Software</em>, 27(8),
+1-25. <a href="https://doi.org/10.18637/jss.v027.i08" class="external-link">doi:10.18637/jss.v027.i08</a></p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>
