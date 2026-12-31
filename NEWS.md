@@ -1,3 +1,9 @@
+# lagrangedist (development version)
+
+* The package has a website, <https://evandeilton.github.io/lagrangedist/>, and two new
+  vignettes: `vignette("fitting-counts")` on maximum likelihood for count data and
+  `vignette("cpp-interface")` on the C++ headers in another package.
+
 # lagrangedist 0.1.3
 
 * In the C++ interface, the derivatives of `qpd2_deriv_scalar()` in `s` and `r` at 0 and

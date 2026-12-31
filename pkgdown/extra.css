@@ -1,0 +1,18 @@
+/* The Bootswatch theme sets a serif font for paragraphs only; use the font of the site */
+p {
+  font-family: inherit;
+}
+
+/* Wide display formulas scroll inside the text column on small screens */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5rem 0;
+}
+
+/* The sidebar of narrow windows is sized without the width of a scrollbar */
+@media (max-width: 767.98px) {
+  .row > aside {
+    max-width: calc(100% - 1rem);
+  }
+}

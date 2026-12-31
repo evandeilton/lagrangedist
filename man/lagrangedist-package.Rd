@@ -105,6 +105,7 @@ Consul, P. C. and Famoye, F. (2006). \emph{Lagrangian Probability Distributions}
 \seealso{
 Useful links:
 \itemize{
+  \item \url{https://evandeilton.github.io/lagrangedist/}
   \item \url{https://github.com/evandeilton/lagrangedist}
   \item Report bugs at \url{https://github.com/evandeilton/lagrangedist/issues}
 }

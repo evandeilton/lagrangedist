@@ -1,6 +1,6 @@
 Package: lagrangedist
 Title: Lagrangian and Quasi-Probability Discrete Distributions
-Version: 0.1.3
+Version: 0.1.3.9000
 Authors@R: c(person(given = "José Evandeilton",
                     family = "Lopes",
                     role = c("aut", "cre", "cph"),
@@ -14,7 +14,8 @@ Description: Density, distribution, quantile and random generation
     computations are provided as header-only 'C++' code, including derivatives
     of the log mass function, for use by other packages through 'LinkingTo'.
 License: MIT + file LICENSE
-URL: https://github.com/evandeilton/lagrangedist
+URL: https://evandeilton.github.io/lagrangedist/,
+    https://github.com/evandeilton/lagrangedist
 BugReports: https://github.com/evandeilton/lagrangedist/issues
 Encoding: UTF-8
 Language: en-US
