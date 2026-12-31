@@ -103,9 +103,12 @@ fit_lkd <- function(y, fixed = NULL) {
     c(mu = m * exp(unit * th[["lmu"]]), phi = (1 - beta) / (1 - total)^2, beta = beta,
       b = total * (1 - th[["share"]]), pi = th[["pi"]])
   }
+  # Rounding in optim() can put a coordinate just outside its bounds
+  inside <- function(th) pmin(pmax(th, lower[free]), upper[free])
   nll <- function(th) {
-    p <- par_of(c(th, fixed))
-    -sum(dzilkd(y, p[["mu"]], beta = p[["beta"]], b = p[["b"]], pi = p[["pi"]], log = TRUE))
+    p <- par_of(c(inside(th), fixed))
+    value <- -sum(dzilkd(y, p[["mu"]], beta = p[["beta"]], b = p[["b"]], pi = p[["pi"]], log = TRUE))
+    if (is.finite(value)) value else 1e10
   }
   zeros <- max(mean(y == 0), 0.01)  # no estimate of pi is above the share of zeros
   # b + beta at the sample index, from the generalized Poisson to the negative binomial
@@ -121,7 +124,7 @@ fit_lkd <- function(y, fixed = NULL) {
   })
   best <- runs[[which.min(vapply(runs, `[[`, numeric(1), "value"))]]
   if (best$convergence != 0) warning("optim: ", best$message)
-  par <- par_of(c(best$par, fixed))
+  par <- par_of(c(inside(best$par), fixed))
   # The bounds of share and pi are natural limits; those of mu and phi only limit the search
   at <- best$par[c("lmu", "lsum")]
   if (any(at[1] < lower[1] + 0.01, at > upper[1:2] - 0.01)) warning("mu or phi is at a bound")
