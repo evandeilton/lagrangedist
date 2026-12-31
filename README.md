@@ -7,6 +7,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 <!-- badges: end -->
 
+**Website: <https://evandeilton.github.io/lagrangedist/>**, with the
+[help pages](https://evandeilton.github.io/lagrangedist/reference/) and the [articles](https://evandeilton.github.io/lagrangedist/articles/).
+
 Discrete distributions for counts and bounded counts described by Consul and
 Famoye (2006), [doi:10.1007/0-8176-4477-6](https://doi.org/10.1007/0-8176-4477-6).
 
@@ -16,9 +19,6 @@ Famoye (2006), [doi:10.1007/0-8176-4477-6](https://doi.org/10.1007/0-8176-4477-6
 | `dzilkd`, `pzilkd`, `qzilkd`, `rzilkd` | Zero-inflated LKD | 0, 1, 2, ..., or finite |
 | `dqbd2`, `pqbd2`, `qqbd2`, `rqbd2` | Quasi-binomial type II | 0, ..., size |
 | `dqpd2`, `pqpd2`, `qqpd2`, `rqpd2` | Quasi-Polya type II | 0, ..., size |
-
-The help pages and the [articles](https://evandeilton.github.io/lagrangedist/articles/) can
-be read online at <https://evandeilton.github.io/lagrangedist/>.
 
 ## Installation
 
