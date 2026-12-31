@@ -1,4 +1,4 @@
-# lagrangedist (development version)
+# lagrangedist 0.1.3
 
 * In the C++ interface, the derivatives of `qpd2_deriv_scalar()` in `s` and `r` at 0 and
   `size` keep their relative accuracy when that count has a probability near 1.
