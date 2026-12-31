@@ -7,9 +7,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 <!-- badges: end -->
 
-**Website: <https://evandeilton.github.io/lagrangedist/>**, with the
-[help pages](https://evandeilton.github.io/lagrangedist/reference/) and the [articles](https://evandeilton.github.io/lagrangedist/articles/).
-
 Discrete distributions for counts and bounded counts described by Consul and
 Famoye (2006), [doi:10.1007/0-8176-4477-6](https://doi.org/10.1007/0-8176-4477-6).
 
