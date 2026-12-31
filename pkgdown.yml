@@ -1,0 +1,11 @@
+pandoc: 3.8.3
+pkgdown: 2.2.1
+pkgdown_sha: ~
+articles:
+  cpp-interface: cpp-interface.html
+  fitting-counts: fitting-counts.html
+  lagrangedist: lagrangedist.html
+last_built: 2026-12-31T03:51Z
+urls:
+  reference: https://evandeilton.github.io/lagrangedist/reference
+  article: https://evandeilton.github.io/lagrangedist/articles
