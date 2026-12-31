@@ -3,6 +3,7 @@
 <!-- badges: start -->
 [![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
 [![R-CMD-check](https://github.com/evandeilton/lagrangedist/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/evandeilton/lagrangedist/actions/workflows/R-CMD-check.yaml)
+[![pkgdown](https://github.com/evandeilton/lagrangedist/actions/workflows/pkgdown.yaml/badge.svg)](https://github.com/evandeilton/lagrangedist/actions/workflows/pkgdown.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 <!-- badges: end -->
 
@@ -15,6 +16,9 @@ Famoye (2006), [doi:10.1007/0-8176-4477-6](https://doi.org/10.1007/0-8176-4477-6
 | `dzilkd`, `pzilkd`, `qzilkd`, `rzilkd` | Zero-inflated LKD | 0, 1, 2, ..., or finite |
 | `dqbd2`, `pqbd2`, `qqbd2`, `rqbd2` | Quasi-binomial type II | 0, ..., size |
 | `dqpd2`, `pqpd2`, `qqpd2`, `rqpd2` | Quasi-Polya type II | 0, ..., size |
+
+The help pages and the [articles](https://evandeilton.github.io/lagrangedist/articles/) can
+be read online at <https://evandeilton.github.io/lagrangedist/>.
 
 ## Installation
 
@@ -109,8 +113,13 @@ Rcpp::List lkd_score(int y, double mu, double phi, double beta) {
 }
 ```
 
-See `?lagrangedist` for the available functions. For the introduction in
-`vignette("lagrangedist")`, install with `build_vignettes = TRUE`.
+See `?lagrangedist` for the available functions.
+
+## Vignettes
+
+The introduction is `vignette("lagrangedist")`. `vignette("fitting-counts")` fits count data
+by maximum likelihood, and `vignette("cpp-interface")` uses the C++ headers in another
+package. To have them in R, install with `build_vignettes = TRUE`.
 
 ## References
 

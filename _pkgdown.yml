@@ -1,0 +1,66 @@
+# lagrangedist website: light theme, Ubuntu fonts, formulas with KaTeX
+
+url: https://evandeilton.github.io/lagrangedist/
+
+template:
+  bootstrap: 5
+  bootswatch: litera
+  # Every color of this code theme has a contrast of at least 4.5:1 on white
+  theme: a11y-light
+  math-rendering: katex
+  bslib:
+    base_font: {google: "Ubuntu"}
+    heading_font: {google: "Ubuntu"}
+    code_font: {google: "Ubuntu Mono"}
+
+navbar:
+  structure:
+    left: [intro, reference, articles, news]
+    right: [search, github]
+  components:
+    github:
+      icon: fab fa-github fa-lg
+      href: https://github.com/evandeilton/lagrangedist
+      aria-label: GitHub
+  bg: light
+  type: light
+
+footer:
+  structure:
+    left: developed_by
+    right: built_with
+
+reference:
+  - title: Package
+    desc: Overview of the distributions and of the C++ header interface.
+    contents:
+      - lagrangedist-package
+  - title: Lagrangian Katz
+    desc: >
+      Counts with mean and dispersion parameters, the truncated and normalized
+      form for small dispersion, and the end of its support.
+    contents:
+      - lkd
+      - lkd_support
+  - title: Zero-inflated Lagrangian Katz
+    desc: Counts with additional zeros.
+    contents:
+      - zilkd
+  - title: Quasi-binomial and quasi-Polya of type II
+    desc: Numbers of successes in a fixed number of trials.
+    contents:
+      - qbd2
+      - qpd2
+
+articles:
+  - title: Get started
+    desc: The four families and the effect of their parameters.
+    navbar: ~
+    contents:
+      - lagrangedist
+  - title: Guides
+    desc: Maximum likelihood for count data, and the C++ headers in another package.
+    navbar: Guides
+    contents:
+      - fitting-counts
+      - cpp-interface
