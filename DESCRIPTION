@@ -29,6 +29,7 @@ LinkingTo:
     Rcpp,
     RcppArmadillo
 Suggests:
+    AER,
     knitr,
     MASS,
     numDeriv,
